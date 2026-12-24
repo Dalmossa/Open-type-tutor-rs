@@ -53,3 +53,25 @@ Numeração continuada: `docs/ADR.md` contém ADR-001…ADR-024 da implementaç�
   3. **Parity test:** harness que dispara as mesmas requisições contra a API de referência (build `dist/` da pasta de referência) e contra a API Rust, comparando respostas JSON (F5).
   4. **Benchmark comparável:** autocannon (ferramenta HTTP agnóstica de stack) apontado para a API Rust, mesma metodologia do `docs/BENCH_ENV.md` (F5).
 - **Consequências:** qualquer divergência de contrato é detectada por teste, não por inspeção; a web não muda no rewrite.
+
+## ADR-029 — Dependências do domínio e convenções de port (refina ADR-026)
+
+- **Status:** aceita (2026-12-24, noite de port F1)
+- **Contexto:** o domínio da referência consome built-ins do runtime Node (`Date`, `Intl`, `crypto.randomUUID`, regex nativo, `Math`). Rust não tem equivalentes built-in; portar com "zero dependências" forçaria reimplementar infra de data/UUID/regex no domínio — mais risco de divergência do que a própria dependência.
+- **Decisão — o crate `domain` pode usar apenas crates de computação pura (zero I/O, zero rede, zero banco, zero runtime assíncrono):**
+  - `thiserror` 2.0.24 — derives de erro;
+  - `uuid` 1.30.0 (feature `v4`) — geração/validação de `SessionId` (equivalente a `crypto.randomUUID`);
+  - `chrono` 0.4.46 + `chrono-tz` 0.10.4 — datas e validação/conversão de fusos IANA (equivalente a `Date`/`Intl`);
+  - `serde` 1.0.230 (feature `derive`, **apenas `Serialize`**) — DTOs de resposta; parsing de wire (Deserialize) permanece no crate `server`;
+  - `regex` 1.13.2 — validação de `Email` e `SessionId` com as **mesmas expressões** da referência (paridade exata de semântica; reimplementação manual rejeitada por risco de divergência sutil).
+  Versões verificadas em 2026-12-24 via `cargo search` (crates.io); doc oficial de cada versão a consultar no commit de entrada (regra ADR-025).
+- **Convenções de port (herdadas do próprio código da referência):**
+  1. **Relógio injetado** nos métodos que na referência leem `new Date()`/`Date.now()` internamente (`TypingSession`, `KeyPerformance`, `Progress`, `ProgressCard`, `recencyScore`). Chamadores de produção passam `Utc::now()`; testes passam clock fixo. Mesma convenção que a referência já usa em `PracticePacingState` e `PasswordResetToken` ("Relógio sempre injetado nos métodos — testável sem espera real"). Comportamento observável idêntico.
+  2. **`Math.round` JS** ≠ `f64::round` Rust para negativos (JS arredonda para +∞: `round(-2.5) = -2`). Helper `js_round(x) = (x + 0.5).floor()` no domínio; todos os usos da referência são em valores não-negativos (WPM, latência).
+  3. **`toISOString` JS** = `YYYY-MM-DDTHH:mm:ss.sssZ` (sempre milissegundos + `Z`). Serializer dedicado nos DTOs (`to_rfc3339_opts(SecondsFormat::Millis, true)`), nunca o Serialize default do chrono.
+  4. **Ordem de soma de ponto flutuante** preservada nos pools do `AdaptiveLessonEngine` (WEAK, CONSOLIDATING, LEARNING, MASTERED, UNKNOWN — a ordem de inserção do `Map` da referência, com comentário explícito no código: "mesma sequência de ponto flutuante").
+  5. **Ordem de iteração**: `keysPracticed` (array — ordem semântica) vira `Vec<String>` com ordem de inserção (JS `Set` preserva inserção; `HashSet` não); `keyCountsByKey` (objeto JSON — ordem não semântica) vira `BTreeMap<String, i64>` (determinístico); o harness de paridade (F5) compara JSON **parseado**, não string bruta.
+  6. **Tipos numéricos**: contagens/durações/WPM arredondado = inteiros (`i64`); taxas/scores/latências médias fracionárias = `f64`. Motivo: paridade de serialização JSON (JS nunca emite `42.0`; Rust em `f64` inteiro emitiria).
+  7. **Port de repositório síncrono**: as interfaces viram traits síncronas (`Result<..., RepoError>`). A referência é `async` só por convenção TS — `better-sqlite3` é síncrono; nenhum ganho real de async se perdido.
+  8. **Erros**: `DomainError` (enum com os 14 códigos do catálogo + mensagem portada) e `ValidationError` (invariante de entidade — na referência é `Error` cru, mapeado para 500 INTERNAL por `toAppError.ts`; **não** confundir com `VALIDATION_ERROR` 422, que é espaço do Zod na borda).
+- **Consequências:** boundary segue valendo (domínio continua sem I/O); a lista de exceções é fechada — crate fora dela no domínio exige ADR nova.

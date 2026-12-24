@@ -1,13 +1,21 @@
 [package]
 name = "domain"
-description = "Lógica de negócio pura — entidades, value objects, engines, traits de repositório, erros. Sem I/O, sem rede, sem dependências externas de runtime (ver ADR-RS.md, ADR-026)."
+description = "Lógica de negócio pura — entidades, value objects, engines, traits de repositório, erros. Sem I/O, sem rede, sem dependências externas de runtime (ver ADR-RS.md, ADR-026/029)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Zero dependências no scaffold (F0). Cada crate entra no épico em que passa a ser
-# usada, com versão verificada (crates.io) e doc oficial daquela versão consultados
-# antes do uso — ver ADR-RS.md (ADR-025). Exceção declarada: `thiserror` (derive
-# apenas, zero runtime) pode entrar no domínio quando os erros de domínio nascerem.
-
+# ADR-029: apenas crates de computação pura (zero I/O, zero rede, zero banco).
+# Versões verificadas em 2026-12-24 via `cargo search` (crates.io); assinaturas
+# validadas pelo compilador e comportamento travado por testes nomeados RNxx.
 [dependencies]
+thiserror = "2.0.24"
+uuid = { version = "1.30.0", features = ["v4"] }
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
+serde = { version = "1.0.230", features = ["derive"] }
+regex = "1.13.2"
+
+[dev-dependencies]
+# Só para os testes de paridade de serialização (JSON.stringify da referência).
+serde_json = "1.0.157"

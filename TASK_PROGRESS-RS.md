@@ -6,7 +6,7 @@ Registro de marcos, evidências (gates) e números medidos. Convenção herdada 
 
 | Marco | Conteúdo | Gates | Commit |
 |---|---|---|---|
-| M1 (F0) | Fundação: `git init` (main); `.gitignore`; workspace cargo com 4 crates (`domain`, `application`, `infrastructure`, `server`) sem dependências — boundary por crate declarado em `ADR-RS.md` (ADR-025…028); `AGENTS.md` raiz; `BACKLOG-RS.md` (fases F0–F6 com rastreabilidade RN); `LICENSE` (ISC) copiado da referência; `docs/` importado intacto como fonte de verdade (PRD RN01–RN40, SRD, ADR-001…024, CONSTITUTION, DESIGN, UI-UX-SRD, corpus) | fmt ✓ · clippy 0 ✓ · test 8 suítes ✓ · release ✓ | a registrar |
+| M1 (F0) | Fundação: `git init` (main); `.gitignore`; workspace cargo com 4 crates (`domain`, `application`, `infrastructure`, `server`) sem dependências — boundary por crate declarado em `ADR-RS.md` (ADR-025…028); `AGENTS.md` raiz; `BACKLOG-RS.md` (fases F0–F6 com rastreabilidade RN); `LICENSE` (ISC) copiado da referência; `docs/` importado intacto como fonte de verdade (PRD RN01–RN40, SRD, ADR-001…024, CONSTITUTION, DESIGN, UI-UX-SRD, corpus) | fmt ✓ · clippy 0 ✓ · test 8 suítes ✓ · release ✓ | `ad16252` (docs) + `6787117` (scaffold) |
 
 ## Decisões autônomas tomadas (reversíveis — revisar de manhã)
 
