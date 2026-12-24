@@ -62,6 +62,7 @@ impl UpdateUserLayout {
             user_id: updated.user_id().value().to_string(),
             active_layout: updated.active_layout().value().to_string(),
             current_level: updated.current_level(),
+            timezone: updated.timezone().to_string(),
         })
     }
 }
