@@ -20,7 +20,9 @@ domain = { path = "../domain" }
 application = { path = "../application" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+# arbitrary_precision: f64 parseado de JSON com arredondamento correto (o parser
+# default acumula dígitos — RN14/A-B F5.2). Rationale completo: ADR-RS (ADR-031).
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 chrono = "0.4.46"
 thiserror = "2.0.24"
 bcrypt = "0.19.3"

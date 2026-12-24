@@ -106,6 +106,76 @@ pub(crate) fn from_json_text<T: DeserializeOwned>(
         .map_err(|e| RepoError::new(format!("{context}: JSON inválido ({e})")))
 }
 
+/// `f64` com parse JSON **corretamente arredondado**.
+///
+/// O parser de `f64` do `serde_json` acumula dígitos (não é corretamente
+/// arredondado): números de 17 dígitos como `124.16666666666667` podem sair
+/// 1 ulp acima do valor real. O `JSON.parse` do JS é exato, e o RN14 exige
+/// que recarregar métricas persistidas devolva o MESMO corpo do submit
+/// fresco — o harness A/B (F5.2) apanhou a divergência de 1 ulp no
+/// `averageLatencyMs` do re-submit.
+///
+/// A correção: a feature `arbitrary_precision` do `serde_json` (habilitada
+/// no workspace) faz `Value::Number` guardar o texto original, e `as_f64()`
+/// converte com arredondamento correto (verificado contra `str::parse` em
+/// 14 casos: 17 dígitos, exponencial, 2^53+1, subnormal, MAX). Este newtype
+/// roteia os campos `f64` de rows JSON por `Value` + `as_f64()`.
+///
+/// Uso: apenas em colunas JSON com `f64` — hoje só `typing_sessions.metrics`
+/// (os demais `f64` do repositório são colunas SQL, onde o rusqlite converte
+/// o double do SQLite sem texto envolvido).
+pub(crate) struct ExactF64(pub f64);
+
+impl<'de> serde::Deserialize<'de> for ExactF64 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        value
+            .as_f64()
+            .map(ExactF64)
+            .ok_or_else(|| serde::de::Error::custom("esperava-se um número JSON"))
+    }
+}
+
+#[cfg(test)]
+mod exact_f64_tests {
+    use super::ExactF64;
+
+    #[test]
+    fn exact_f64_parseia_17_digitos_sem_ulp_fantasma() {
+        // O caso que quebrou o RN14: 745/6 serializado pelo JS/Rust com 17
+        // dígitos. O parser default do serde_json devolvia 1 ulp acima;
+        // via `Value::as_f64` (arbitrary_precision) o bit pattern bate com
+        // o valor computado.
+        let computed = 745.0f64 / 6.0;
+        let row: ExactF64Row = serde_json::from_str(r#"{"v":124.16666666666667}"#).unwrap();
+        assert_eq!(row.v.0.to_bits(), computed.to_bits());
+    }
+
+    #[test]
+    fn exact_f64_rejeita_nao_numero() {
+        let row: Result<ExactF64Row, _> = serde_json::from_str(r#"{"v":"124"}"#);
+        assert!(row.is_err());
+        let row: Result<ExactF64Row, _> = serde_json::from_str(r#"{"v":true}"#);
+        assert!(row.is_err());
+    }
+
+    #[test]
+    fn exact_f64_aceita_inteiros_e_exponenciais() {
+        let row: ExactF64Row = serde_json::from_str(r#"{"v":124}"#).unwrap();
+        assert_eq!(row.v.0, 124.0);
+        let row: ExactF64Row = serde_json::from_str(r#"{"v":3.4722221653460394e-08}"#).unwrap();
+        assert_eq!(
+            row.v.0.to_bits(),
+            "3.4722221653460394e-08".parse::<f64>().unwrap().to_bits()
+        );
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ExactF64Row {
+        v: ExactF64,
+    }
+}
+
 fn parse_err(context: &str, value: &str) -> RepoError {
     RepoError::new(format!("{context}: valor inesperado '{value}'"))
 }

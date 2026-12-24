@@ -34,7 +34,7 @@ axum = "0.8.9"
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net"] }
 tower-http = { version = "0.7.1", features = ["cors"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 thiserror = "2.0.24"
 tracing = "0.1.45"
 chrono = "0.4.46"

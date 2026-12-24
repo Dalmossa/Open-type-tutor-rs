@@ -18,8 +18,8 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 
 use super::{
-    SharedConnection, from_json_text, iso_or_null, lock_conn, parse_event_type, parse_iso_or_null,
-    parse_layout, parse_session_state, to_json_text,
+    ExactF64, SharedConnection, from_json_text, iso_or_null, lock_conn, parse_event_type,
+    parse_iso_or_null, parse_layout, parse_session_state, to_json_text,
 };
 
 /// Linha JSON de `keystrokes` — shape `KeystrokeEventProps` (camelCase).
@@ -55,6 +55,11 @@ impl KeystrokeRow {
 /// Linha JSON de `metrics` — props de 10 campos (a flag RN22 é derivada na
 /// reidratação, nunca armazenada — comentário da referência em
 /// `SessionDTOs.ts`).
+///
+/// Os campos `f64` usam [`ExactF64`]: o parser default do `serde_json`
+/// não é corretamente arredondado e o RN14 exige que o reload devolva o
+/// mesmo corpo do submit fresco (divergência de 1 ulp apanhada pelo A/B
+/// F5.2 — ver o doc de `ExactF64`).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionMetricsRow {
@@ -63,11 +68,11 @@ struct SessionMetricsRow {
     incorrect_characters: i64,
     corrected_errors: i64,
     final_uncorrected_errors: i64,
-    accuracy: f64,
-    gross_wpm: f64,
-    net_wpm: f64,
+    accuracy: ExactF64,
+    gross_wpm: ExactF64,
+    net_wpm: ExactF64,
     active_duration_ms: i64,
-    average_latency_ms: f64,
+    average_latency_ms: ExactF64,
 }
 
 impl SessionMetricsRow {
@@ -78,11 +83,11 @@ impl SessionMetricsRow {
             incorrect_characters: self.incorrect_characters,
             corrected_errors: self.corrected_errors,
             final_uncorrected_errors: self.final_uncorrected_errors,
-            accuracy: self.accuracy,
-            gross_wpm: self.gross_wpm,
-            net_wpm: self.net_wpm,
+            accuracy: self.accuracy.0,
+            gross_wpm: self.gross_wpm.0,
+            net_wpm: self.net_wpm.0,
             active_duration_ms: self.active_duration_ms,
-            average_latency_ms: self.average_latency_ms,
+            average_latency_ms: self.average_latency_ms.0,
         })
         .map_err(|e| RepoError::new(e.to_string()))
     }
@@ -380,6 +385,72 @@ mod tests {
         assert!((found_metrics.average_latency_ms() - 400.0).abs() < 1e-12);
         assert_eq!(found.active_duration_ms(), completed.active_duration_ms());
         assert_eq!(found.completed_at(), completed.completed_at());
+    }
+
+    #[test]
+    fn rn14_reload_preserva_f64_de_17_digitos_bit_a_bit() {
+        // Regressão do bug apanhado pelo A/B (F5.2): o parser default do
+        // `serde_json` não é corretamente arredondado — `745/6` serializa
+        // como `124.16666666666667` (17 dígitos) e o reload caía 1 ulp
+        // acima, fazendo o re-submit (RN14) devolver corpo diferente do
+        // submit fresco. `ExactF64` + `arbitrary_precision` travam o bit
+        // pattern no round-trip.
+        let average = 745.0f64 / 6.0; // 124.16666666666667…
+        let session_metrics = SessionMetrics::create(SessionMetricsProps {
+            characters_typed: 6,
+            correct_characters: 5,
+            incorrect_characters: 1,
+            corrected_errors: 1,
+            final_uncorrected_errors: 0,
+            accuracy: 5.0 / 6.0,
+            gross_wpm: 23.0,
+            net_wpm: 23.0,
+            active_duration_ms: 3_102,
+            average_latency_ms: average,
+        })
+        .unwrap();
+
+        let conn = memory_connection();
+        let repo = SqliteTypingSessionRepository::new(conn);
+        let user_id = SessionId::generate();
+        let completed = running_session(&user_id)
+            .complete(session_metrics, now() + chrono::Duration::seconds(60))
+            .unwrap();
+
+        repo.save(&completed).unwrap();
+        let found = repo
+            .find_by_id(completed.id())
+            .unwrap()
+            .expect("encontrada");
+        let reloaded = found.metrics().expect("métricas");
+
+        // Bit a bit — não é `abs diff < epsilon`: o contrato RN14 é corpo
+        // idêntico, e 1 ulp já é divergência de wire.
+        assert_eq!(
+            reloaded.average_latency_ms().to_bits(),
+            average.to_bits(),
+            "averageLatencyMs mudou de bit pattern no reload"
+        );
+        assert_eq!(
+            reloaded.accuracy().to_bits(),
+            (5.0f64 / 6.0).to_bits(),
+            "accuracy mudou de bit pattern no reload"
+        );
+
+        // E o texto persistido é o canônico do JS (17 dígitos, sem ulp).
+        let raw: String = {
+            let conn = lock_conn(&repo.conn);
+            conn.query_row(
+                "SELECT metrics FROM typing_sessions WHERE id = ?1",
+                rusqlite::params![completed.id().value()],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert!(
+            raw.contains("\"averageLatencyMs\":124.16666666666667"),
+            "texto persistido fora do padrão JS: {raw}"
+        );
     }
 
     #[test]
