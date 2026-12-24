@@ -766,6 +766,12 @@ pub struct FakeProgressCardRepository {
     cards: Mutex<Vec<ProgressCard>>,
 }
 
+impl FakeProgressCardRepository {
+    pub fn all(&self) -> Vec<ProgressCard> {
+        self.cards.lock().unwrap().clone()
+    }
+}
+
 impl ProgressCardRepository for FakeProgressCardRepository {
     fn save(&self, card: &ProgressCard) -> Result<(), RepoError> {
         let mut all = self.cards.lock().unwrap();

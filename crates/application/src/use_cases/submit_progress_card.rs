@@ -197,3 +197,265 @@ impl SubmitProgressCard {
         .map_err(UseCaseError::Validation)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fakes::{FakeLessonRepository, FakeProgressCardRepository};
+    use chrono::TimeZone;
+    use domain::entities::{
+        Lesson, LessonDifficulty, LessonProps, LessonType, ProgressCard, ProgressCardProps,
+    };
+    use domain::value_objects::Layout;
+
+    const USER_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+    /// Mesma geracão de ids da referência: `9f1d1b40-0000-4000-8000-<n:012>`.
+    fn lesson_id(n: u32) -> String {
+        format!("9f1d1b40-0000-4000-8000-{n:012}")
+    }
+
+    fn create_lesson(n: u32, phase: &str, lesson_in_phase: i64) -> Lesson {
+        Lesson::create(LessonProps {
+            id: Some(SessionId::parse(&lesson_id(n)).unwrap()),
+            level: 1,
+            title: format!("Lição {lesson_in_phase} — {phase}"),
+            content: "asdfg jklç".to_string(),
+            target_keys: vec![
+                "a".to_string(),
+                "s".to_string(),
+                "d".to_string(),
+                "f".to_string(),
+            ],
+            difficulty: LessonDifficulty::Guided,
+            r#type: LessonType::Practice,
+            layout: Layout::create("ABNT2").unwrap(),
+            pedagogical_phase: Some(PedagogicalPhase::create(phase).unwrap()),
+            lesson_in_phase: Some(lesson_in_phase),
+        })
+        .unwrap()
+    }
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap()
+    }
+
+    struct Fixture {
+        repository: Arc<FakeProgressCardRepository>,
+        use_case: SubmitProgressCard,
+    }
+
+    fn setup() -> Fixture {
+        let repository = Arc::new(FakeProgressCardRepository::default());
+        let lessons = Arc::new(FakeLessonRepository::default());
+        lessons.with_lesson(create_lesson(1, "ERGONOMICS_SETUP", 1));
+        lessons.with_lesson(create_lesson(2, "HOME_ROW", 1));
+        lessons.with_lesson(create_lesson(3, "HOME_ROW", 2));
+        let use_case = SubmitProgressCard::new(repository.clone(), lessons);
+        Fixture {
+            repository,
+            use_case,
+        }
+    }
+
+    fn dto(
+        lesson_n: u32,
+        insecure: Vec<&str>,
+        discomfort: bool,
+        detail: Option<&str>,
+        note: &str,
+        backspaces: i64,
+    ) -> SubmitProgressCardDto {
+        SubmitProgressCardDto {
+            user_id: USER_ID.to_string(),
+            lesson_id: lesson_id(lesson_n),
+            insecure_keys: insecure.iter().map(|s| s.to_string()).collect(),
+            discomfort_reported: discomfort,
+            discomfort_detail: detail.map(|s| s.to_string()),
+            next_session_note: note.to_string(),
+            current_backspace_count: backspaces,
+        }
+    }
+
+    #[test]
+    fn rn27_sem_cartao_anterior_comeca_na_fase_inicial() {
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(1, vec!["a"], false, None, "Lição 1 concluída", 3),
+                now(),
+            )
+            .unwrap();
+
+        let card = result.progress_card.expect("cartão criado");
+        assert_eq!(card.phase, "ERGONOMICS_SETUP");
+        assert_eq!(card.lesson_number, 1);
+        assert_eq!(card.previous_backspace_count, 0);
+        assert_eq!(card.current_backspace_count, 3);
+        assert_eq!(card.insecure_keys, vec!["a"]);
+        assert!(result.advanced);
+
+        let saved = f
+            .repository
+            .find_latest_by_user_id(&SessionId::parse(USER_ID).unwrap())
+            .unwrap()
+            .expect("salvo");
+        assert_eq!(saved.id().value(), card.id);
+    }
+
+    #[test]
+    fn rn26_criterio_de_avanco_atingido_novamente_avanca_a_licao() {
+        let f = setup();
+        let first = f
+            .use_case
+            .execute(&dto(1, vec![], false, None, "Lição 1 concluída", 0), now())
+            .unwrap();
+        assert_eq!(first.progress_card.unwrap().phase, "ERGONOMICS_SETUP");
+
+        let second = f
+            .use_case
+            .execute(&dto(2, vec![], false, None, "Lição 2 concluída", 0), now())
+            .unwrap();
+        let card = second.progress_card.unwrap();
+        assert_eq!(card.phase, "HOME_ROW");
+        assert_eq!(card.lesson_number, 1);
+        assert_eq!(card.previous_backspace_count, 0);
+        assert_eq!(card.current_backspace_count, 0);
+        assert!(second.advanced);
+
+        let third = f
+            .use_case
+            .execute(&dto(3, vec![], false, None, "Lição 3 concluída", 0), now())
+            .unwrap();
+        let card = third.progress_card.unwrap();
+        assert_eq!(card.phase, "HOME_ROW");
+        assert_eq!(card.lesson_number, 2);
+        assert!(third.advanced);
+    }
+
+    #[test]
+    fn rn26_backspaces_maiores_mantem_a_mesma_licao() {
+        let f = setup();
+        f.use_case
+            .execute(&dto(1, vec![], false, None, "tentativa boa", 0), now())
+            .unwrap();
+
+        let result = f
+            .use_case
+            .execute(&dto(2, vec![], false, None, "tentativa ruim", 5), now())
+            .unwrap();
+
+        let card = result.progress_card.unwrap();
+        assert_eq!(card.phase, "ERGONOMICS_SETUP");
+        assert_eq!(card.lesson_number, 1);
+        assert_eq!(card.previous_backspace_count, 0);
+        assert_eq!(card.current_backspace_count, 5);
+        assert!(!result.advanced);
+    }
+
+    #[test]
+    fn rn27_registro_seguinte_hera_previous_backspace_count() {
+        let f = setup();
+        f.repository
+            .save(
+                &ProgressCard::create(ProgressCardProps {
+                    id: None,
+                    user_id: SessionId::parse(USER_ID).unwrap(),
+                    date: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+                    phase: PedagogicalPhase::create("HOME_ROW").unwrap(),
+                    lesson_number: 1,
+                    insecure_keys: vec![],
+                    discomfort_reported: false,
+                    discomfort_detail: None,
+                    next_session_note: "anterior".to_string(),
+                    previous_backspace_count: 2,
+                    current_backspace_count: 5,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+        let result = f
+            .use_case
+            .execute(&dto(2, vec![], false, None, "seguinte", 4), now())
+            .unwrap();
+
+        assert_eq!(result.progress_card.unwrap().previous_backspace_count, 5);
+    }
+
+    #[test]
+    fn rn28_desconforto_relatado_fica_registrado() {
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(1, vec![], true, Some("Dor de cabeça"), "preciso pausar", 1),
+                now(),
+            )
+            .unwrap();
+
+        let card = result.progress_card.unwrap();
+        assert!(card.discomfort_reported);
+        assert_eq!(card.discomfort_detail.as_deref(), Some("Dor de cabeça"));
+    }
+
+    #[test]
+    fn rn26d_licao_de_revisao_nao_fronteira_nao_movimenta_a_fronteira() {
+        let f = setup();
+        f.use_case
+            .execute(&dto(1, vec![], false, None, "Lição 1 concluída", 0), now())
+            .unwrap();
+
+        // Revisão da Lição 1: a fronteira já é a Lição 2 → nada avança, nada
+        // é salvo (fail-closed).
+        let review = f
+            .use_case
+            .execute(&dto(1, vec![], false, None, "Revisão da Lição 1", 0), now())
+            .unwrap();
+        assert!(!review.advanced);
+        let card = review.progress_card.unwrap();
+        assert_eq!(card.phase, "ERGONOMICS_SETUP");
+        assert_eq!(card.lesson_number, 1);
+        assert_eq!(f.repository.all().len(), 1);
+
+        // A fronteira continua sendo a Lição 2.
+        let frontier = f
+            .use_case
+            .execute(
+                &dto(2, vec![], false, None, "Lição na fronteira agora", 0),
+                now(),
+            )
+            .unwrap();
+        assert!(frontier.advanced);
+        assert_eq!(frontier.progress_card.unwrap().phase, "HOME_ROW");
+    }
+
+    #[test]
+    fn rn26d_licao_inexistente_fail_closed() {
+        let f = setup();
+        f.use_case
+            .execute(&dto(1, vec![], false, None, "Lição 1 concluída", 0), now())
+            .unwrap();
+
+        let err = f
+            .use_case
+            .execute(
+                &dto(999, vec![], false, None, "lição inexistente", 0),
+                now(),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            UseCaseError::Domain(DomainError::LessonNotFound(_))
+        ));
+
+        let saved = f
+            .repository
+            .find_latest_by_user_id(&SessionId::parse(USER_ID).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.phase(), PedagogicalPhase::ErgonomicsSetup);
+        assert_eq!(f.repository.all().len(), 1);
+    }
+}
