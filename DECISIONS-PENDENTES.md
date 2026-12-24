@@ -19,6 +19,10 @@ A referência usa `PORT` default **3000** e a web aponta `BACKEND_URL=http://loc
 - **Sem decisão, sigo com:** default **3000** (paridade — a web não muda nada); em testes uso porta efêmera.
 - **Pergunta:** confirma 3000 como default, ou prefere outra porta (ex.: 3010) para conviver com a referência sem trocar config?
 
+### D4 — Formato da data no "Cartão de Progresso" (texto colável)
+A referência formata `date.toLocaleDateString('pt-BR')` — depende do **fuso do servidor** (não determinístico entre deploys). No Rust, `to_progress_card_string` formata em **UTC** (`DD/MM/YYYY`), estável e testável. Efeito colateral: cartões criados perto da meia-noite no fuso do usuário podem mostrar o dia UTC adjacente no texto colável (o DTO mantém o ISO completo).
+- **Sem decisão, sigo com:** UTC. Se preferires o fuso do usuário no texto, é uma linha (o cartão já carrega a data; falta plugar o `Timezone` do usuário na formatação).
+
 ## Decisões que tomei sozinho (reversíveis — registrei em TASK_PROGRESS-RS.md)
 
 1. OpenSpec **não** adotado (governança nativa basta; migro se você preferir).
