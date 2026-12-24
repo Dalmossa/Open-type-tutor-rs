@@ -7,4 +7,5 @@
 //! `application` quando necessário).
 
 pub mod database;
+pub mod ngrams;
 pub mod seeds;
