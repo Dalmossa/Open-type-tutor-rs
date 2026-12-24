@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::errors::ValidationError;
-use crate::iso::to_iso_string;
 use crate::value_objects::{Email, SessionId};
+use crate::wire::to_iso_string;
 
 /// Papel do usuário (migration 1700000000015-AddUserRoleColumn).
 /// Serializado em minúsculas no DTO ("user" | "admin"), como na referência.
