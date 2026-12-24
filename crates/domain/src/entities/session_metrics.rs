@@ -48,7 +48,8 @@ pub struct SessionMetricsDto {
 }
 
 /// Métricas agregadas de uma sessão de digitação. Imutável.
-#[derive(Debug, Clone)]
+/// `PartialEq` (não `Eq`: campos `f64`) para comparações de teste/paridade.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SessionMetrics {
     characters_typed: i64,
     correct_characters: i64,
