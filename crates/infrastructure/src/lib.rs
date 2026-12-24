@@ -1,6 +1,10 @@
-//! `infrastructure` — implementações concretas do OpenType Tutor.
+//! `infrastructure` — implementações concretas do OpenType Tutor (F3).
 //!
-//! Camadas futuras (F3): `database` (repositórios SQLite + migrações + seeds do
-//! currículo e do corpus de 500 frases), `auth` (bcrypt 12 rounds, JWT HS256,
-//! refresh rotativo, hash SHA-256 de tokens), `rate_limit`, `logger`.
-//! Depende dos contratos definidos em `domain`/`application` (DIP).
+//! Port de `src/infrastructure/` da referência: SQLite (rusqlite, schema e
+//! seeds idênticos aos da referência — ADR-027), auth (bcrypt 12 rounds,
+//! JWT HS256, refresh rotativo), rate limiter e repositórios. Depende dos
+//! contratos de `domain` (e, a partir dos repositórios, dos ports de
+//! `application` quando necessário).
+
+pub mod database;
+pub mod seeds;

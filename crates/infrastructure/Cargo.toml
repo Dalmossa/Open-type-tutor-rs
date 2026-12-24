@@ -5,12 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# F0: sem dependências. Em F3 entram (versões verificadas em 2026-12-24 via
-# `cargo search`/crates.io; doc oficial da versão a consultar antes do uso —
-# ADR-RS.md, ADR-025): rusqlite 0.44.0 (bundled), bcrypt 0.19.3,
-# jsonwebtoken 12.0.0, chrono 0.4.46 + chrono-tz 0.10.4, tracing 0.1.45.
-
-# F0: sem dependências declaradas (lint `unused_dependencies` do cargo é gate).
-# Em F3 entram `domain` e `application` (path deps) — contratos que serão implementados.
-
+# F3: dependências do épico (ADR-025; versões verificadas em 2026-12-24 via
+# `cargo search`/crates.io — doc oficial a consultar no commit de cada uma).
 [dependencies]
+domain = { path = "../domain" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+# serde_json entra no F3.3 (repositórios: JSON de metrics/keystrokes/keys).
+chrono = "0.4.46"
+thiserror = "2.0.24"
