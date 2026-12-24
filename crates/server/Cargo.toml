@@ -5,13 +5,47 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# F0: sem dependências. Em F4 entram (versões verificadas em 2026-12-24 via
-# `cargo search`/crates.io; doc oficial da versão a consultar antes do uso —
-# ADR-RS.md, ADR-025): axum 0.8.9, tokio 1.55.0, tower-http (compatibilidade
-# com axum 0.8.9 a confirmar na doc oficial), serde/serde_json, thiserror 2.0.24,
-# tracing-subscriber 0.3.24.
-
-# F0: sem dependências declaradas (lint `unused_dependencies` do cargo é gate).
-# Em F4 entram `domain`, `application` e `infrastructure` (path deps) + stack axum.
-
+# F4: stack HTTP. Versões verificadas em 2026-12-24 via `cargo search`
+# (crates.io) + doc oficial consultada antes do uso (ADR-025 / Lei 5):
+# - axum 0.8.9 (docs.rs: Router, extractors, sintaxe de path `{id}` na 0.8,
+#   `serve` com tokio, re-export de `http` 1.x e `ServiceExt`; handler
+#   assíncrono + use cases síncronos — ADR-030 já escolheu rusqlite síncrono,
+#   a referência também é síncrona com better-sqlite3)
+# - tokio 1.55.0 (features macros/rt-multi-thread/net — `axum::serve` +
+#   `TcpListener`, paridade do `app.listen(PORT)` da referência)
+# - tower-http 0.7.1 (feature `cors`: CorsLayer com allow_origin/methods/
+#   headers/expose_headers/max_age — paridade do `app.enableCors` do
+#   nestRuntime; http ^1.0/tower ^0.5 = compatível com axum 0.8.9,
+#   confirmado nas dependências do crate). O limite de body 1mb NÃO usa a
+#   feature `limit`: `RequestBodyLimitLayer` faria o extractor `Bytes` falhar
+#   com `FailedToBufferBody` (500 no axum), enquanto a referência responde
+#   413 `HTTP_ERROR` "request entity too large" — o limite é aplicado em
+#   `validation::parse_json_body` para responder exatamente igual (divergência
+#   de buffering documentada no módulo).
+# - serde 1.0.230 / serde_json 1.0.157 (mesmas versões do resto do workspace)
+# - thiserror 2.0.24 (mesma versão do resto do workspace)
+# - tracing 0.1.45 (log de erro 5xx na borda — paridade do console.error do
+#   AppExceptionFilter; sem payload sensível, CONSTITUTION §2)
 [dependencies]
+domain = { path = "../domain" }
+application = { path = "../application" }
+infrastructure = { path = "../infrastructure" }
+axum = "0.8.9"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+tracing = "0.1.45"
+chrono = "0.4.46"
+
+# Dev: `ServiceExt::oneshot` para exercitar o Router sem bind de porta
+# (equivalente Rust do supertest da referência) + leitura do corpo da
+# resposta nos testes de contrato.
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+http-body-util = "0.1.5"
+# Conexão `:memory:` dos testes de contrato (mesma versão do resto do
+# workspace; `migrate`/`seed`/`new_shared_connection` são públicos no
+# infrastructure — o `test_support` interno é `pub(crate)`).
+rusqlite = { version = "0.44.0", features = ["bundled"] }
