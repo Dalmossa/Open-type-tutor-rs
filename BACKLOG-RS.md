@@ -50,11 +50,11 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 ## F4 — Presentation (axum, contrato idêntico)
 
-- [ ] **F4.1** Rotas: `/auth/*`, `/users/*`, `/lessons/*`, `/sessions/*`, `/me/*`, `/me/dashboard/*`, `/admin/*`, `/health` — mesmos métodos/status da referência
-- [ ] **F4.2** Validators com mapas de mensagem pt-BR (equivalente Zod→serde; ADR-011) + `zodErrorMap` paridade
-- [ ] **F4.3** Guards Bearer + admin; posse/autorização nos use cases (RN16/RN17)
-- [ ] **F4.4** Error mapping: `DomainError`→HTTP com `ERROR_CODES` da referência e formato RNF02; rate limit middleware
-- [ ] **F4.5** Composition root único no binário (ADR-024 equivalente) + CORS
+- [x] **F4.1** Rotas: `/auth/*`, `/users/*`, `/lessons/*`, `/sessions/*`, `/me/*`, `/me/dashboard/*`, `/admin/*`, `/health` — mesmos métodos/status da referência (26 rotas; `StartFirstSession` **não** roteado — a referência não o expõe em nenhuma controller)
+- [x] **F4.2** Validators com mapas de mensagem pt-BR (equivalente Zod→serde; ADR-011) + `zodErrorMap` paridade (issues acumulados como `safeParse`; descoberta: JSON malformado/>1mb ⇒ **500 INTERNAL**, não 400/413 — erros do body-parser não são `HttpException` nem têm `.code`; verificado no node da referência)
+- [x] **F4.3** Guards Bearer + admin; posse/autorização nos use cases (RN16/RN17) — ordem das camadas invertida vs. registro (tower: última `route_layer` é a mais externa) equivalendo a `@UseGuards(AuthGuard, AdminGuard)`
+- [x] **F4.4** Error mapping: `DomainError`→HTTP com `ERROR_CODES` da referência e formato RNF02; rate limit middleware (login 10/15min, refresh 30/15min; `Retry-After`; responde antes do use case)
+- [x] **F4.5** Composition root único no binário (ADR-024 equivalente) + CORS (só com `CORS_ORIGINS` não vazio; métodos GET/POST/PATCH/DELETE; maxAge 3600)
 
 ## F5 — Paridade e benchmarks
 
