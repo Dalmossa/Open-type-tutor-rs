@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/infrastructure",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+
+# Regra de dependência (docs/CONSTITUTION.md §1, adaptada): o workspace enforce os
+# boundaries por crate — domain não depende de ninguém; application só de domain;
+# infrastructure de domain+application (contratos); server de todos (composition root).
+# Ver ADR-RS.md (ADR-026).

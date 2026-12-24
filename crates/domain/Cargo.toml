@@ -1,0 +1,13 @@
+[package]
+name = "domain"
+description = "Lógica de negócio pura — entidades, value objects, engines, traits de repositório, erros. Sem I/O, sem rede, sem dependências externas de runtime (ver ADR-RS.md, ADR-026)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Zero dependências no scaffold (F0). Cada crate entra no épico em que passa a ser
+# usada, com versão verificada (crates.io) e doc oficial daquela versão consultados
+# antes do uso — ver ADR-RS.md (ADR-025). Exceção declarada: `thiserror` (derive
+# apenas, zero runtime) pode entrar no domínio quando os erros de domínio nascerem.
+
+[dependencies]

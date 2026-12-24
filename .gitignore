@@ -1,0 +1,12 @@
+/target
+Cargo.lock.bak
+
+# dados locais (banco SQLite em dev; nunca versionar dados de usuário)
+/data/*.sqlite
+/data/*.sqlite-shm
+/data/*.sqlite-wal
+
+# artefatos de ferramentas
+__pycache__/
+*.pyc
+.DS_Store

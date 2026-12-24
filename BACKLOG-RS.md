@@ -1,0 +1,65 @@
+# BACKLOG-RS — plano de execução do rewrite em Rust
+
+Rastreabilidade: cada item referencia as regras do `docs/PRD.md` (RN01–RN40, RNF01–RNF11) e as decisões de `ADR-RS.md`. Fluxo de trabalho herdado da referência (`docs/README.md` "Contribuindo" + `docs/CONSTITUTION.md`): **spec-first, TDD (RED→GREEN→REFACTOR), testes nomeados `RNxx - descrição`, gate completo antes de commit**.
+
+Ordem dos gates (todo commit): `cargo fmt --check` → `cargo clippy --all-targets` (zero warnings) → `cargo test` → `cargo build --release`.
+
+---
+
+## F0 — Fundação (este marco)
+
+- [x] `git init` (branch `main`)
+- [x] `.gitignore` (target/, dados SQLite locais)
+- [x] Workspace cargo com 4 crates (`domain`, `application`, `infrastructure`, `server`) — scaffold sem dependências (ADR-026)
+- [x] `ADR-RS.md` com ADR-025…028 (stack, boundaries, SQLite, paridade)
+- [x] `AGENTS.md` raiz (guia operacional do rewrite)
+- [ ] Verificar doc oficial das versões candidatas antes do primeiro uso de cada crate (ADR-025) — **pendente até F1/F3/F4**
+- [ ] `docs/LICENSE` copiado para a raiz com o repositório
+
+## F1 — Núcleo de domínio (port puro, sem I/O)
+
+Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*.ts`) + `src/domain/RN09-Mastery.md`. Meta: paridade dos ~664 testes da referência (camada de domínio pesa no limiar de cobertura ≥90% — `docs/CONSTITUTION.md` §7).
+
+- [ ] **F1.1** Entidades e value objects: `User`, `UserProfile`, `TypingSession`, `Lesson`, `KeyPerformance`, `Progress`, `ProgressCard`, `PracticePacingState`, `DailyMetricsAggregate`, `AdminSettings`, `PasswordResetToken`, `KeystrokeEvent`, `SessionMetrics`, `KeyMasteryTransition`; VOs `Email`, `Layout` (ABNT2/US-INTERNATIONAL), `Timezone`, `SessionId`, `PedagogicalPhase` — RN01–RN08, RN16–RN18
+- [ ] **F1.2** `MetricsEngine` (WPM, precisão, latência por tecla; erros finais `max(0, errors − corrections)` RN21; dead-keys do primeiro compose ao último keydown) — RN19–RN22
+- [ ] **F1.3** Motor adaptativo + mastery: `WeakKeyScore`, pesos neural-like, pools de reforço (arredondamento determinístico por maior resto, desempate `WEAK > CONSOLIDATING > MASTERED` RN19), `AdaptiveLessonEngine`, `MasteryProximityIndex`; 3 sessões aprovadas consecutivas (≥95% precisão, ≥30 tentativas, latência ≤500ms), regressão após 3 não aprovadas — RN09/RN10 (`src/domain/RN09-Mastery.md`)
+- [ ] **F1.4** Progressão: `ProgressionEngine`, `PedagogicalProgressionEngine`, `LessonPerformanceEngine`, fases pedagógicas, pacing ergonômico (15 min prática → pausa ≥3 min, RN33/RN34) — RN23–RN34
+- [ ] **F1.5** Agregações de dashboard: heatmap por tecla, tendência por período, agregação diária no fuso local (RN34–RN37), `DailyMetricsAggregate`
+- [ ] **F1.6** Erros de domínio (`DomainError` + subclasses) e config de parâmetros adaptativos (`adaptiveParams`, `authParams`, `timeUnits`) — paridade com `src/domain/config/`
+
+## F2 — Application (casos de uso + DTOs)
+
+- [ ] **F2.1** Ports: `IPasswordHasher`, `IPasswordValidator`, `ITokenService`, `ITokenHasher`, `IRateLimiter`
+- [ ] **F2.2** Auth: `RegisterUser`, `Login`, `RefreshToken`, `RequestPasswordReset`, `ConfirmPasswordReset`, `AdminResetUserPassword` — RN01–RN05
+- [ ] **F2.3** Sessões: `StartTypingSession`, `StartFirstSession`, `PauseTypingSession`, `ResumeTypingSession`, `SubmitTypingSession` (idempotente RN14; descarte de dados insuficientes RN22), `AbandonTypingSession` — RN11–RN22
+- [ ] **F2.4** Lições/progresso: `ListLessons`, `GetLesson`, `GetNextPedagogicalLesson`, `GetReinforcementLesson`, `GetLessonPacingStatus`, `GetLessonPerformance`, `GetUserProgress`, `GetUserKeyPerformance`, `SubmitProgressCard`, `GetPracticeStatus`, `CheckErgonomicSafety`, `ResetProgress`, `UpdateUserLayout` — RN23–RN34
+- [ ] **F2.5** Dashboard/admin/usuário: `GetDashboardHabits`, `GetDashboardMastery`, `GetDashboardProximity`, `GetAdminSettings`, `UpdateAdminSettings`, `GetUser` — RN33–RN40
+- [ ] **F2.6** Repositórios in-memory (dobros de teste espelhando os `InMemory*Repository` da referência) + DTOs de resposta
+
+## F3 — Infrastructure (SQLite, auth, rate limit)
+
+- [ ] **F3.1** Migrações SQL reproduzindo o schema final das 17 migrações da referência (ADR-027) + verificação de paridade com `data/opentype.sqlite` da referência
+- [ ] **F3.2** Seeds: currículo pedagógico (`pedagogicalCurriculum`) + corpus de 500 frases ASCII (`frases-motivacionais.md` → `phraseCorpus.ts`)
+- [ ] **F3.3** 13 repositórios SQLite (interface ↔ implementação), incluindo `phraseCorpus` e datas/horas no formato da referência
+- [ ] **F3.4** Auth: `BcryptPasswordHasher` (12 rounds), `JwtTokenService` (HS256, access 15m/refresh 30d rotativo), `Sha256TokenHasher`, `AuthPasswordValidator`, `InMemoryRateLimiter` — validar compatibilidade de hashes/tokens com a referência (ADR-028)
+- [ ] **F3.5** Logger estruturado (tracing) + leitura de env (`PORT`, `DB_PATH`, `JWT_SECRET`, `CORS_ORIGINS`)
+
+## F4 — Presentation (axum, contrato idêntico)
+
+- [ ] **F4.1** Rotas: `/auth/*`, `/users/*`, `/lessons/*`, `/sessions/*`, `/me/*`, `/me/dashboard/*`, `/admin/*`, `/health` — mesmos métodos/status da referência
+- [ ] **F4.2** Validators com mapas de mensagem pt-BR (equivalente Zod→serde; ADR-011) + `zodErrorMap` paridade
+- [ ] **F4.3** Guards Bearer + admin; posse/autorização nos use cases (RN16/RN17)
+- [ ] **F4.4** Error mapping: `DomainError`→HTTP com `ERROR_CODES` da referência e formato RNF02; rate limit middleware
+- [ ] **F4.5** Composition root único no binário (ADR-024 equivalente) + CORS
+
+## F5 — Paridade e benchmarks
+
+- [ ] **F5.1** e2e `fullFlow` paridade (HTTP→use case→domínio→repo→SQLite), espelhando `src/e2e/fullFlow.test.ts`
+- [ ] **F5.2** Harness A/B: mesmas requisições contra referência (`dist/`) e Rust; diff JSON
+- [ ] **F5.3** RNF06: submit `p95 ≤ 150ms` (1500 eventos) com autocannon, metodologia `docs/BENCH_ENV.md`
+- [ ] **F5.4** RNF11: dashboard `p95 ≤ 500ms` (1 ano de dados, por semana)
+
+## F6 — Integração com a web existente
+
+- [ ] **F6.1** Apontar `web/.env` (`BACKEND_URL`) para a API Rust; smoke dos fluxos de `docs/UI-UX-SRD.md`
+- [ ] **F6.2** Registro desta fase em `TASK_PROGRESS-RS.md` com números medidos

@@ -1,0 +1,17 @@
+[package]
+name = "server"
+description = "Apresentação axum + composition root único (bin). Contrato REST idêntico à referência (mesmas rotas, payloads e códigos de erro)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# F0: sem dependências. Em F4 entram (versões verificadas em 2026-12-24 via
+# `cargo search`/crates.io; doc oficial da versão a consultar antes do uso —
+# ADR-RS.md, ADR-025): axum 0.8.9, tokio 1.55.0, tower-http (compatibilidade
+# com axum 0.8.9 a confirmar na doc oficial), serde/serde_json, thiserror 2.0.24,
+# tracing-subscriber 0.3.24.
+
+# F0: sem dependências declaradas (lint `unused_dependencies` do cargo é gate).
+# Em F4 entram `domain`, `application` e `infrastructure` (path deps) + stack axum.
+
+[dependencies]

@@ -1,0 +1,11 @@
+[package]
+name = "application"
+description = "Casos de uso + DTOs (orquestra domínio e contratos de repositório). Depende apenas de `domain`."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# F0: sem dependências declaradas (lint `unused_dependencies` do cargo é gate).
+# Em F2 entra `domain = { path = "../domain" }` — primeiro caso de uso real.
+
+[dependencies]
