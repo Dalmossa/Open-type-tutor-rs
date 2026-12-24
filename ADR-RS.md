@@ -75,3 +75,11 @@ Numeração continuada: `docs/ADR.md` contém ADR-001…ADR-024 da implementaç�
   7. **Port de repositório síncrono**: as interfaces viram traits síncronas (`Result<..., RepoError>`). A referência é `async` só por convenção TS — `better-sqlite3` é síncrono; nenhum ganho real de async se perdido.
   8. **Erros**: `DomainError` (enum com os 14 códigos do catálogo + mensagem portada) e `ValidationError` (invariante de entidade — na referência é `Error` cru, mapeado para 500 INTERNAL por `toAppError.ts`; **não** confundir com `VALIDATION_ERROR` 422, que é espaço do Zod na borda).
 - **Consequências:** boundary segue valendo (domínio continua sem I/O); a lista de exceções é fechada — crate fora dela no domínio exige ADR nova.
+
+## ADR-030 — Concorrência do rusqlite: chamadas síncronas sobre conexão compartilhada
+
+- **Status:** aceita (2026-12-24, F3 — pré-requisito do F4)
+- **Contexto:** o F4 liga handlers async (axum/tokio); o `rusqlite` é síncrono. Opções: (a) chamadas síncronas diretas nos handlers; (b) `spawn_blocking` por operação; (c) pool de conexões/thread dedicado. A referência (`better-sqlite3`) é integralmente síncrona e cumpre RNF06/RNF11.
+- **Decisão:** **chamadas síncronas**. Uma única `Connection` (WAL) compartilhada via `Arc<Mutex<Connection>>`; repositórios trancam por operação e recuperam envenenamento (`into_inner`) — cada statement SQLite é atômico por si, e um panic em uma operação não pode derrubar o processo. Fundamento: operações locais são de microssegundos a milissegundos; a referência prova que o modelo síncrono cumpre os NFRs; `spawn_blocking` adiciona overhead e complexidade por chamada sem ganho medido.
+- **Gatilho de revisão:** se os benchmarks do F5 (RNF06 submit `p95 ≤ 150ms` com 1500 eventos; RNF11 dashboard `p95 ≤ 500ms`) mostrarem regressão contra a referência sob concorrência, migrar os handlers para `tokio::task::spawn_blocking` — os repositórios já são síncronos, a migração é mecânica (sem mudança de API).
+- **Consequências:** handlers bloqueiam o worker tokio durante chamadas ao banco (aceitável na escala local do produto); gravador único (WAL: leitores concorrentes + 1 gravador), com o `Mutex` serializando o acesso na aplicação.

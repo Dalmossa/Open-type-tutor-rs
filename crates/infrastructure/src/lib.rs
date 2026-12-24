@@ -8,4 +8,5 @@
 
 pub mod database;
 pub mod ngrams;
+pub mod repositories;
 pub mod seeds;
