@@ -20,12 +20,12 @@ Ordem dos gates (todo commit): `cargo fmt --check` → `cargo clippy --all-targe
 
 Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*.ts`) + `src/domain/RN09-Mastery.md`. Meta: paridade dos ~664 testes da referência (camada de domínio pesa no limiar de cobertura ≥90% — `docs/CONSTITUTION.md` §7).
 
-- [ ] **F1.1** Entidades e value objects: `User`, `UserProfile`, `TypingSession`, `Lesson`, `KeyPerformance`, `Progress`, `ProgressCard`, `PracticePacingState`, `DailyMetricsAggregate`, `AdminSettings`, `PasswordResetToken`, `KeystrokeEvent`, `SessionMetrics`, `KeyMasteryTransition`; VOs `Email`, `Layout` (ABNT2/US-INTERNATIONAL), `Timezone`, `SessionId`, `PedagogicalPhase` — RN01–RN08, RN16–RN18
-- [ ] **F1.2** `MetricsEngine` (WPM, precisão, latência por tecla; erros finais `max(0, errors − corrections)` RN21; dead-keys do primeiro compose ao último keydown) — RN19–RN22
-- [ ] **F1.3** Motor adaptativo + mastery: `WeakKeyScore`, pesos neural-like, pools de reforço (arredondamento determinístico por maior resto, desempate `WEAK > CONSOLIDATING > MASTERED` RN19), `AdaptiveLessonEngine`, `MasteryProximityIndex`; 3 sessões aprovadas consecutivas (≥95% precisão, ≥30 tentativas, latência ≤500ms), regressão após 3 não aprovadas — RN09/RN10 (`src/domain/RN09-Mastery.md`)
-- [ ] **F1.4** Progressão: `ProgressionEngine`, `PedagogicalProgressionEngine`, `LessonPerformanceEngine`, fases pedagógicas, pacing ergonômico (15 min prática → pausa ≥3 min, RN33/RN34) — RN23–RN34
-- [ ] **F1.5** Agregações de dashboard: heatmap por tecla, tendência por período, agregação diária no fuso local (RN34–RN37), `DailyMetricsAggregate`
-- [ ] **F1.6** Erros de domínio (`DomainError` + subclasses) e config de parâmetros adaptativos (`adaptiveParams`, `authParams`, `timeUnits`) — paridade com `src/domain/config/`
+- [x] **F1.1** Entidades e value objects: `User`, `UserProfile`, `TypingSession`, `Lesson`, `KeyPerformance`, `Progress`, `ProgressCard`, `PracticePacingState`, `DailyMetricsAggregate`, `AdminSettings`, `PasswordResetToken`, `KeystrokeEvent`, `SessionMetrics`, `KeyMasteryTransition`; VOs `Email`, `Layout` (ABNT2/US-INTERNATIONAL), `Timezone`, `SessionId`, `PedagogicalPhase` — RN01–RN08, RN16–RN18
+- [x] **F1.2** `MetricsEngine` (WPM, precisão, latência por tecla; erros finais `max(0, errors − corrections)` RN21; dead-keys do primeiro compose ao último keydown) — RN19–RN22
+- [x] **F1.3** Motor adaptativo + mastery: `WeakKeyScore`, pesos neural-like, pools de reforço (arredondamento determinístico por maior resto, desempate `WEAK > CONSOLIDATING > MASTERED` RN19), `AdaptiveLessonEngine`, `MasteryProximityIndex`; 3 sessões aprovadas consecutivas (≥95% precisão, ≥30 tentativas, latência ≤500ms), regressão após 3 não aprovadas — RN09/RN10 (`src/domain/RN09-Mastery.md`)
+- [x] **F1.4** Progressão: `ProgressionEngine`, `PedagogicalProgressionEngine`, `LessonPerformanceEngine`, fases pedagógicas, pacing ergonômico (15 min prática → pausa ≥3 min, RN33/RN34) — RN23–RN34
+- [x] **F1.5** Agregações de dashboard: heatmap por tecla, tendência por período, agregação diária no fuso local (RN34–RN37), `DailyMetricsAggregate`
+- [x] **F1.6** Erros de domínio (`DomainError` + subclasses) e config de parâmetros adaptativos (`adaptiveParams`, `authParams`, `timeUnits`) — paridade com `src/domain/config/`
 
 ## F2 — Application (casos de uso + DTOs)
 
