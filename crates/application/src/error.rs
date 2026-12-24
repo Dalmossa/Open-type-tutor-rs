@@ -40,4 +40,9 @@ pub enum UseCaseError {
     Port(#[from] PortError),
     #[error("token inválido ou expirado")]
     Token(#[from] TokenVerifyError),
+    /// Falha do motor de lição de reforço (storage do corpus de n-gramas ou
+    /// invariante de lição — ambos 500 na borda, como os `Error` crus da
+    /// referência).
+    #[error("{0}")]
+    Reinforcement(#[from] domain::services::ReinforcementLessonError),
 }

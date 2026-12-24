@@ -5,8 +5,14 @@
 //! contrato REST (paridade com a referência).
 
 pub mod auth;
+pub mod lesson;
+pub mod lesson_performance;
+pub mod pacing;
+pub mod pedagogical;
+pub mod progress;
 pub mod progress_card;
 pub mod session;
+pub mod user;
 
 pub use auth::{
     AdminResetUserPasswordDto, AdminResetUserPasswordResponse, ConfirmPasswordResetDto,

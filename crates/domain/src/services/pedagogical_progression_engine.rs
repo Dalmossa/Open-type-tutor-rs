@@ -12,8 +12,9 @@ use crate::entities::{Lesson, ProgressCard};
 use crate::value_objects::PedagogicalPhase;
 
 /// Motivo da decisão — espelho do union `reason` da referência (wire em
-/// snake_case).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// snake_case; o derive Serializa o DTO de resposta sem conversão intermediária).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     Advance,
     Repeat,

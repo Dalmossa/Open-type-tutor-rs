@@ -92,16 +92,18 @@ struct PoolAllocation {
 
 /// Motor de lições de reforço (construído com o repositório de n-gramas e os
 /// params — convenção do construtor da referência, `params = adaptiveParams`).
-pub struct AdaptiveLessonEngine<'a, R: NGramRepository> {
-    ngram: &'a R,
+/// Trait object (`&dyn NGramRepository`): injeção por interface, como a
+/// referência; o motor não é caminho crítico de CPU.
+pub struct AdaptiveLessonEngine<'a> {
+    ngram: &'a dyn NGramRepository,
     params: AdaptiveParams,
 }
 
 /// Comprimento mínimo de padrão pedido ao repositório (`MINIMUM_PATTERN_LENGTH`).
 const MINIMUM_PATTERN_LENGTH: i64 = 1;
 
-impl<'a, R: NGramRepository> AdaptiveLessonEngine<'a, R> {
-    pub fn new(ngram: &'a R, params: AdaptiveParams) -> Self {
+impl<'a> AdaptiveLessonEngine<'a> {
+    pub fn new(ngram: &'a dyn NGramRepository, params: AdaptiveParams) -> Self {
         Self { ngram, params }
     }
 
@@ -508,7 +510,7 @@ mod tests {
         ]
     }
 
-    fn engine<'a>(repo: &'a MockNGramRepository) -> AdaptiveLessonEngine<'a, MockNGramRepository> {
+    fn engine<'a>(repo: &'a MockNGramRepository) -> AdaptiveLessonEngine<'a> {
         AdaptiveLessonEngine::new(repo, AdaptiveParams::defaults())
     }
 
