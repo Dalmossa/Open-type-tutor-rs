@@ -29,7 +29,7 @@ pub use key_performance::{
     MasteryState,
 };
 pub use keystroke_event::{EventType, KeystrokeEvent, KeystrokeEventProps};
-pub use lesson::{Lesson, LessonDifficulty, LessonProps, LessonType};
+pub use lesson::{Lesson, LessonDifficulty, LessonDto, LessonProps, LessonType};
 pub use password_reset_token::{PasswordResetToken, PasswordResetTokenProps};
 pub use practice_pacing_state::{
     PacingParams, PracticePacingState, PracticePacingStateProps, default_pacing_params,
