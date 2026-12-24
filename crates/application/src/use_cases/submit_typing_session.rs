@@ -474,3 +474,693 @@ fn default_pacing_for(user_id: &SessionId) -> PracticePacingState {
     })
     .expect("props default são válidas")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dtos::session::{EventTypeInput, KeystrokeEventInput};
+    use crate::test_fakes::{
+        FakeAdminSettingsRepository, FakeDailyMetricsAggregateRepository,
+        FakeKeyMasteryTransitionRepository, FakeKeyPerformanceRepository, FakeLessonRepository,
+        FakePracticePacingRepository, FakeProgressRepository, FakeTypingSessionRepository,
+        FakeUserProfileRepository,
+    };
+    use chrono::TimeZone;
+    use domain::entities::{
+        KeyPerformanceProps, Lesson, LessonDifficulty, LessonProps, LessonType, UserProfile,
+        UserProfileProps,
+    };
+    use domain::value_objects::Layout;
+
+    const USER_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+    const OTHER_USER_ID: &str = "550e8400-e29b-41d4-a716-446655440001";
+    const LESSON_ID: &str = "550e8400-e29b-41d4-a716-446655440010";
+    const UNKNOWN_ID: &str = "550e8400-e29b-41d4-a716-446655440099";
+
+    /// T0 dos fake timers da referência: `2024-01-01T00:00:00.000Z`.
+    fn t0() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap()
+    }
+
+    fn submit_now(after_ms: i64) -> DateTime<Utc> {
+        t0() + chrono::Duration::milliseconds(after_ms)
+    }
+
+    /// Espelho do helper `keystroke` da referência (latência padrão 100).
+    fn ks(
+        logical_key: &str,
+        event_type: EventTypeInput,
+        timestamp_ms: i64,
+        latency_ms: Option<i64>,
+    ) -> KeystrokeEventInput {
+        KeystrokeEventInput {
+            expected_key: logical_key.to_string(),
+            typed_key: Some(logical_key.to_string()),
+            physical_key: format!("Key{}", logical_key.to_uppercase()),
+            logical_key: logical_key.to_string(),
+            event_type,
+            timestamp_ms,
+            latency_ms,
+            composed_character: None,
+        }
+    }
+
+    fn correct(key: &str, ts: i64) -> KeystrokeEventInput {
+        ks(key, EventTypeInput::Correct, ts, Some(100))
+    }
+
+    fn incorrect(key: &str, ts: i64) -> KeystrokeEventInput {
+        ks(key, EventTypeInput::Incorrect, ts, Some(100))
+    }
+
+    /// Os 12 eventos válidos da referência (10 CORRECT + 2 INCORRECT).
+    fn valid_events() -> Vec<KeystrokeEventInput> {
+        vec![
+            correct("a", 1),
+            correct("b", 2),
+            correct("c", 3),
+            correct("d", 4),
+            correct("e", 5),
+            correct("a", 6),
+            correct("b", 7),
+            correct("c", 8),
+            correct("a", 9),
+            correct("b", 10),
+            incorrect("x", 11),
+            incorrect("y", 12),
+        ]
+    }
+
+    struct Fixture {
+        sessions: Arc<FakeTypingSessionRepository>,
+        key_performances: Arc<FakeKeyPerformanceRepository>,
+        progress: Arc<FakeProgressRepository>,
+        aggregates: Arc<FakeDailyMetricsAggregateRepository>,
+        profiles: Arc<FakeUserProfileRepository>,
+        transitions: Arc<FakeKeyMasteryTransitionRepository>,
+        use_case: SubmitTypingSession,
+        session_id: String,
+    }
+
+    fn setup() -> Fixture {
+        let sessions = Arc::new(FakeTypingSessionRepository::default());
+        let key_performances = Arc::new(FakeKeyPerformanceRepository::default());
+        let progress = Arc::new(FakeProgressRepository::default());
+        let lessons = Arc::new(FakeLessonRepository::default());
+        let pacing = Arc::new(FakePracticePacingRepository::default());
+        let aggregates = Arc::new(FakeDailyMetricsAggregateRepository::default());
+        let profiles = Arc::new(FakeUserProfileRepository::default());
+        let transitions = Arc::new(FakeKeyMasteryTransitionRepository::default());
+        let admin = Arc::new(FakeAdminSettingsRepository::default());
+
+        lessons.with_lesson(
+            Lesson::create(LessonProps {
+                id: Some(SessionId::parse(LESSON_ID).unwrap()),
+                level: 1,
+                title: "Lições Básicas".to_string(),
+                content: "aaa bbb ccc".to_string(),
+                target_keys: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+                difficulty: LessonDifficulty::Guided,
+                r#type: LessonType::Practice,
+                layout: Layout::create("ABNT2").unwrap(),
+                pedagogical_phase: None,
+                lesson_in_phase: None,
+            })
+            .unwrap(),
+        );
+
+        let session =
+            domain::entities::TypingSession::create(domain::entities::CreateTypingSessionProps {
+                user_id: SessionId::parse(USER_ID).unwrap(),
+                lesson_id: SessionId::parse(LESSON_ID).unwrap(),
+                layout: Layout::create("ABNT2").unwrap(),
+            })
+            .start(t0())
+            .unwrap();
+        let session_id = session.id().value().to_string();
+        sessions.save(&session).unwrap();
+
+        let use_case = SubmitTypingSession::new(SubmitTypingSessionDeps {
+            session_repository: sessions.clone(),
+            key_performance_repository: key_performances.clone(),
+            progress_repository: progress.clone(),
+            lesson_repository: lessons.clone(),
+            pacing_repository: pacing,
+            aggregate_repository: aggregates.clone(),
+            user_profile_repository: profiles.clone(),
+            mastery_transition_repository: transitions.clone(),
+            admin_settings_repository: admin,
+        });
+
+        Fixture {
+            sessions,
+            key_performances,
+            progress,
+            aggregates,
+            profiles,
+            transitions,
+            use_case,
+            session_id,
+        }
+    }
+
+    fn dto(
+        session_id: &str,
+        user_id: &str,
+        keystrokes: Vec<KeystrokeEventInput>,
+    ) -> SubmitTypingSessionDto {
+        SubmitTypingSessionDto {
+            user_id: user_id.to_string(),
+            session_id: session_id.to_string(),
+            keystrokes,
+        }
+    }
+
+    #[test]
+    fn prd12_deve_marcar_sessao_como_completed_com_metricas_calculadas() {
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        assert_eq!(result.state, SessionState::Completed);
+        assert_eq!(result.metrics.characters_typed, 12);
+        assert_eq!(result.metrics.final_uncorrected_errors, 2);
+        assert!(result.metrics.net_wpm > 0.0);
+    }
+
+    #[test]
+    fn prd12_deve_persistir_sessao_completed_no_repositorio() {
+        let f = setup();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let saved = f
+            .sessions
+            .find_by_id(&SessionId::parse(&f.session_id).unwrap())
+            .unwrap()
+            .expect("sessão persistida");
+        assert_eq!(saved.state(), SessionState::Completed);
+        assert_eq!(saved.metrics().unwrap().characters_typed(), 12);
+    }
+
+    #[test]
+    fn rn16_deve_atualizar_key_performance_por_tecla() {
+        let f = setup();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let abnt2 = Layout::create("ABNT2").unwrap();
+        let key_a = f
+            .key_performances
+            .find_by_user_id_and_logical_key(&SessionId::parse(USER_ID).unwrap(), "a", abnt2)
+            .unwrap()
+            .expect("KP de 'a'");
+        assert_eq!(key_a.attempts(), 3);
+        assert_eq!(key_a.errors(), 0);
+
+        let key_y = f
+            .key_performances
+            .find_by_user_id_and_logical_key(&SessionId::parse(USER_ID).unwrap(), "y", abnt2)
+            .unwrap()
+            .expect("KP de 'y'");
+        assert_eq!(key_y.attempts(), 1);
+        assert_eq!(key_y.errors(), 1);
+    }
+
+    #[test]
+    fn deve_atualizar_progress_com_licao_concluida() {
+        let f = setup();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let progress = f
+            .progress
+            .find_by_user_id(&SessionId::parse(USER_ID).unwrap())
+            .unwrap()
+            .expect("progresso criado");
+        assert_eq!(progress.completed_lessons(), 1);
+        assert!(
+            progress
+                .current_lesson_id()
+                .equals(&SessionId::parse(LESSON_ID).unwrap())
+        );
+    }
+
+    #[test]
+    fn rn22_nao_deve_calcular_wpm_para_sessao_curta() {
+        let f = setup();
+        let six_events = vec![
+            correct("a", 1),
+            correct("b", 2),
+            correct("c", 3),
+            correct("a", 4),
+            correct("b", 5),
+            correct("c", 6),
+        ];
+        let result = f
+            .use_case
+            .execute(&dto(&f.session_id, USER_ID, six_events), submit_now(1_000))
+            .unwrap();
+        assert_eq!(result.metrics.gross_wpm, 0.0);
+        assert_eq!(result.metrics.net_wpm, 0.0);
+    }
+
+    #[test]
+    fn rn22_resposta_carrega_flag_true_quando_sessao_curta() {
+        // A flag é o que a tela lê — sem ela no fio, o cliente rederivava a
+        // RN22 com literais próprios.
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(1_000),
+            )
+            .unwrap();
+        assert!(result.metrics.insufficient_data);
+    }
+
+    #[test]
+    fn rn22_resposta_carrega_flag_false_com_dado_suficiente() {
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+        assert!(!result.metrics.insufficient_data);
+        assert!(result.metrics.gross_wpm > 0.0);
+    }
+
+    #[test]
+    fn rn22_flag_e_coerente_com_o_wpm() {
+        // Invariante do contrato: insuficiente nunca vem com WPM calculado.
+        let f = setup();
+        let curta = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(1_000),
+            )
+            .unwrap();
+        assert!(curta.metrics.insufficient_data);
+        assert_eq!(curta.metrics.gross_wpm, 0.0);
+        assert_eq!(curta.metrics.net_wpm, 0.0);
+    }
+
+    #[test]
+    fn rn14_submit_duplicado_nao_reprocessa_nem_gera_colaterais() {
+        let f = setup();
+        let first = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+        let second = f
+            .use_case
+            .execute(&dto(&f.session_id, USER_ID, vec![]), submit_now(12_000))
+            .unwrap();
+
+        // Métricas idênticas (cacheadas — RN14).
+        assert_eq!(
+            second.metrics.characters_typed,
+            first.metrics.characters_typed
+        );
+        assert_eq!(second.metrics.net_wpm, first.metrics.net_wpm);
+        assert_eq!(
+            second.metrics.insufficient_data,
+            first.metrics.insufficient_data
+        );
+
+        let abnt2 = Layout::create("ABNT2").unwrap();
+        let key_a = f
+            .key_performances
+            .find_by_user_id_and_logical_key(&SessionId::parse(USER_ID).unwrap(), "a", abnt2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(key_a.attempts(), 3); // não recontou
+
+        let progress = f
+            .progress
+            .find_by_user_id(&SessionId::parse(USER_ID).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(progress.completed_lessons(), 1); // não duplicou
+    }
+
+    #[test]
+    fn rn14_submit_duplicado_nao_cria_novas_key_performances() {
+        let f = setup();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let all_kp = f
+            .key_performances
+            .find_by_user_id(&SessionId::parse(USER_ID).unwrap())
+            .unwrap();
+        // 7 teclas distintas (a,b,c,d,e,x,y) — uma KP por tecla.
+        assert_eq!(all_kp.len(), 7);
+    }
+
+    #[test]
+    fn rn16_rn17_deve_rejeitar_submit_de_sessao_de_outro_usuario() {
+        let f = setup();
+        let err = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, OTHER_USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            UseCaseError::Domain(DomainError::SessionNotOwned(_))
+        ));
+    }
+
+    #[test]
+    fn prd9_deve_lancar_session_not_found_para_sessao_inexistente() {
+        let f = setup();
+        let err = f
+            .use_case
+            .execute(
+                &dto(UNKNOWN_ID, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap_err();
+        match err {
+            UseCaseError::Domain(DomainError::SessionNotFound(message)) => {
+                assert_eq!(message, "Sessão não encontrada");
+            }
+            other => panic!("esperava SessionNotFound, veio: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rn13_deve_rejeitar_submit_de_sessao_abandoned() {
+        let f = setup();
+        let session = f
+            .sessions
+            .find_by_id(&SessionId::parse(&f.session_id).unwrap())
+            .unwrap()
+            .unwrap();
+        let abandoned = session.abandon(submit_now(1_000)).unwrap();
+        f.sessions.save(&abandoned).unwrap();
+
+        let err = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap_err();
+        match err {
+            UseCaseError::Domain(DomainError::InvalidSessionTransition(message)) => {
+                assert_eq!(message, "Sessão abandonada não pode ser submetida");
+            }
+            other => panic!("esperava InvalidSessionTransition, veio: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rn35_submit_popula_o_agregado_diario() {
+        let f = setup();
+        let result = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        // 2024-01-01T00:00Z em America/Sao_Paulo (default) → dia 31/12/2023 (RN37).
+        let day = f
+            .aggregates
+            .find_by_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                Layout::create("ABNT2").unwrap(),
+                "2023-12-31",
+            )
+            .unwrap()
+            .expect("agregado do dia");
+        assert_eq!(day.sessions_completed(), 1);
+        assert_eq!(day.total_gross_chars(), result.metrics.characters_typed);
+        assert_eq!(day.total_correct_chars(), result.metrics.correct_characters);
+        assert_eq!(day.total_errors(), result.metrics.incorrect_characters);
+        let mut keys = day.keys_practiced().to_vec();
+        keys.sort();
+        assert_eq!(keys, vec!["a", "b", "c", "d", "e", "x", "y"]);
+    }
+
+    #[test]
+    fn rn14_submit_duplicado_nao_duplica_o_agregado_diario() {
+        let f = setup();
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+        f.use_case
+            .execute(&dto(&f.session_id, USER_ID, vec![]), submit_now(12_000))
+            .unwrap();
+
+        let day = f
+            .aggregates
+            .find_by_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                Layout::create("ABNT2").unwrap(),
+                "2023-12-31",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(day.sessions_completed(), 1);
+    }
+
+    #[test]
+    fn rn22_sessao_insuficiente_nao_entra_no_agregado() {
+        let f = setup();
+        let six_events = vec![
+            correct("a", 1),
+            correct("b", 2),
+            correct("c", 3),
+            correct("a", 4),
+            correct("b", 5),
+            correct("c", 6),
+        ];
+        f.use_case
+            .execute(&dto(&f.session_id, USER_ID, six_events), submit_now(1_000))
+            .unwrap();
+
+        let day = f
+            .aggregates
+            .find_by_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                Layout::create("ABNT2").unwrap(),
+                "2023-12-31",
+            )
+            .unwrap();
+        assert!(day.is_none());
+    }
+
+    #[test]
+    fn rn37_data_do_agregado_respeita_o_fuso_do_perfil() {
+        let f = setup();
+        f.profiles.with_profile(
+            UserProfile::create(UserProfileProps {
+                user_id: SessionId::parse(USER_ID).unwrap(),
+                active_layout: None,
+                current_level: None,
+                timezone: Some("Pacific/Kiritimati".to_string()),
+            })
+            .unwrap(),
+        );
+
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        // UTC-12 (São Paulo default): 31/12. Kiritimati (UTC+14): 01/01.
+        let utc_day = f
+            .aggregates
+            .find_by_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                Layout::create("ABNT2").unwrap(),
+                "2023-12-31",
+            )
+            .unwrap();
+        assert!(utc_day.is_none());
+
+        let kiritimati_day = f
+            .aggregates
+            .find_by_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                Layout::create("ABNT2").unwrap(),
+                "2024-01-01",
+            )
+            .unwrap()
+            .expect("agregado no dia local de Kiritimati");
+        assert_eq!(kiritimati_day.sessions_completed(), 1);
+    }
+
+    #[test]
+    fn rn09_rn10_registra_transicao_somente_quando_o_estado_muda() {
+        let f = setup();
+        // 'a' com 29 tentativas e 2 aprovações consecutivas promove a MASTERED
+        // com os 3 CORRECTs da sessão.
+        f.key_performances
+            .save(
+                &KeyPerformance::create(KeyPerformanceProps {
+                    id: None,
+                    user_id: SessionId::parse(USER_ID).unwrap(),
+                    logical_key: "a".to_string(),
+                    layout: Layout::create("ABNT2").unwrap(),
+                    attempts: Some(29),
+                    errors: Some(0),
+                    average_latency_ms: Some(100.0),
+                    last_practiced_at: None,
+                    consecutive_mastery_sessions: Some(2),
+                    regression_sessions: Some(0),
+                    mastery_state: Some(MasteryState::Learning),
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let transitions = f.transitions.all();
+        assert!(!transitions.is_empty());
+
+        let a_transitions: Vec<_> = transitions
+            .iter()
+            .filter(|t| t.logical_key() == "a")
+            .collect();
+        assert_eq!(a_transitions.len(), 1);
+        assert_eq!(a_transitions[0].from(), MasteryState::Learning);
+        assert_eq!(a_transitions[0].to(), MasteryState::Mastered);
+
+        for t in &transitions {
+            assert_ne!(t.from(), t.to());
+        }
+    }
+
+    #[test]
+    fn rn09_estado_estavel_nao_gera_transicao() {
+        let f = setup();
+        // 'q' não participa da sessão: nada muda, logo nada é logado.
+        f.key_performances
+            .save(
+                &KeyPerformance::create(KeyPerformanceProps {
+                    id: None,
+                    user_id: SessionId::parse(USER_ID).unwrap(),
+                    logical_key: "q".to_string(),
+                    layout: Layout::create("ABNT2").unwrap(),
+                    attempts: Some(10),
+                    errors: Some(5),
+                    average_latency_ms: Some(800.0),
+                    last_practiced_at: None,
+                    consecutive_mastery_sessions: Some(0),
+                    regression_sessions: Some(0),
+                    mastery_state: Some(MasteryState::Weak),
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+        f.use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, valid_events()),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        let abnt2 = Layout::create("ABNT2").unwrap();
+        let kept = f
+            .key_performances
+            .find_by_user_id_and_logical_key(&SessionId::parse(USER_ID).unwrap(), "q", abnt2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.mastery_state(), MasteryState::Weak);
+
+        let q_transitions: Vec<_> = f
+            .transitions
+            .all()
+            .into_iter()
+            .filter(|t| t.logical_key() == "q")
+            .collect();
+        assert!(q_transitions.is_empty());
+    }
+
+    #[test]
+    fn rn12_correction_nao_incrementa_tentativas_nem_erros() {
+        let f = setup();
+        let events_with_correction = vec![
+            correct("a", 1),
+            incorrect("x", 2),
+            ks("x", EventTypeInput::Correction, 3, None),
+        ];
+
+        let result = f
+            .use_case
+            .execute(
+                &dto(&f.session_id, USER_ID, events_with_correction),
+                submit_now(12_000),
+            )
+            .unwrap();
+
+        assert_eq!(result.metrics.corrected_errors, 1);
+        assert_eq!(result.metrics.final_uncorrected_errors, 0);
+
+        let key_x = f
+            .key_performances
+            .find_by_user_id_and_logical_key(
+                &SessionId::parse(USER_ID).unwrap(),
+                "x",
+                Layout::create("ABNT2").unwrap(),
+            )
+            .unwrap()
+            .expect("KP de 'x'");
+        assert_eq!(key_x.attempts(), 1);
+        assert_eq!(key_x.errors(), 1);
+    }
+}
