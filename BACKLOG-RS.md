@@ -42,11 +42,11 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 - [x] **F3.1** Migrações SQL reproduzindo o schema final das 17 migrações da referência (ADR-027) + verificação de paridade com `data/opentype.sqlite` da referência
 - [x] **F3.2** Seeds: currículo pedagógico (`pedagogicalCurriculum`) + corpus de 500 frases ASCII (`frases-motivacionais.md` → `phraseCorpus.ts`)
-- [~] **F3.3** 13 repositórios SQLite (interface ↔ implementação), incluindo `phraseCorpus` e datas/horas no formato da referência — **corpus de 500 frases + `InMemoryNGramRepository` portados** (F3.4 da execução: `normalize_ascii`, cache de ~800k substrings, word lists verbatim, fallback de combinações via LCG, teto de 100); faltam os 13 repositórios SQLite
+- [x] **F3.3** 13 repositórios SQLite (interface ↔ implementação), incluindo `phraseCorpus` e datas/horas no formato da referência — corpus de 500 frases + `InMemoryNGramRepository` (F3.4 da execução: `normalize_ascii`, cache de ~800k substrings, word lists verbatim, fallback de combinações via LCG, teto de 100) + **12 repositórios SQLite sobre `Arc<Mutex<Connection>>` (ADR-030)**: user, user_profile, practice_pacing, typing_session, key_performance, progress, lesson, progress_card, daily_metrics_aggregate, key_mastery_transition, admin_settings, password_reset_token
   - Formatos verificados no banco vivo (dump 2026-12-24): datas ISO com `Z` (exceto `admin_settings.updatedAt` = formato TypeORM `YYYY-MM-DD HH:MM:SS`); JSON camelCase em metrics/keystrokes/targetKeys/keysPracticed/keyCounts/insecureKeys; booleanos 0/1
   - Insight de paridade: o teste "ordena frases por cobertura" da referência só vale porque o teto de 100 corta antes das palavras — portado com o teto fiel
-- [ ] **F3.4** Auth: `BcryptPasswordHasher` (12 rounds), `JwtTokenService` (HS256, access 15m/refresh 30d rotativo), `Sha256TokenHasher`, `AuthPasswordValidator`, `InMemoryRateLimiter` — validar compatibilidade de hashes/tokens com a referência (ADR-028)
-- [ ] **F3.5** Logger estruturado (tracing) + leitura de env (`PORT`, `DB_PATH`, `JWT_SECRET`, `CORS_ORIGINS`)
+- [x] **F3.4** Auth: `BcryptPasswordHasher` (12 rounds — **verifica hash `$2b$` real gerado pelo bcryptjs da referência**), `JwtTokenService` (HS256 jsonwebtoken 12 + `rust_crypto`, access 15m/refresh 30d rotativo, revogação em memória herdada e documentada), `Sha256TokenHasher` (golden vector da referência), `AuthPasswordValidator` (UTF-16 min 8), `InMemoryRateLimiter` (janela fixa, paridade exata) — ADR-028 validado
+- [x] **F3.5** Logger estruturado (tracing env-filter; `RUST_LOG` > padrão dev/prod) + leitura de env (`PORT`, `DB_PATH`, `JWT_SECRET`, `CORS_ORIGINS`) com parser puro testável
 
 ## F4 — Presentation (axum, contrato idêntico)
 
