@@ -6,7 +6,10 @@
 //! contratos de `domain` (e, a partir dos repositórios, dos ports de
 //! `application` quando necessário).
 
+pub mod auth;
+pub mod config;
 pub mod database;
+pub mod logger;
 pub mod ngrams;
 pub mod repositories;
 pub mod seeds;

@@ -19,6 +19,8 @@ pub mod rate_limit;
 pub mod token_hasher;
 
 pub use jwt::{FALLBACK_DEV_SECRET, JwtTokenService, jwt_secret};
-pub use password::{BCRYPT_SALT_ROUNDS, MIN_PASSWORD_LENGTH, AuthPasswordValidator, BcryptPasswordHasher};
+pub use password::{
+    AuthPasswordValidator, BCRYPT_SALT_ROUNDS, BcryptPasswordHasher, MIN_PASSWORD_LENGTH,
+};
 pub use rate_limit::InMemoryRateLimiter;
 pub use token_hasher::Sha256TokenHasher;
