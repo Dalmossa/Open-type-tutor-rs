@@ -20,3 +20,19 @@ pub struct UpdateUserLayoutResponse {
     pub active_layout: String,
     pub current_level: i64,
 }
+
+/// `GetUserResponseDTO` — `GET /users/me`. `role` é o wire minúsculo
+/// ("user" | "admin"); datas em ISO (`toISOString`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetUserResponse {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+    pub created_at: String,
+    pub active_layout: String,
+    pub current_level: i64,
+    /// IANA (RN37).
+    pub timezone: String,
+}

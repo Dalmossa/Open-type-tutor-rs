@@ -4,7 +4,9 @@
 //! aplicação); DTOs de resposta carregam `Serialize` com os nomes camelCase do
 //! contrato REST (paridade com a referência).
 
+pub mod admin_settings;
 pub mod auth;
+pub mod dashboard;
 pub mod lesson;
 pub mod lesson_performance;
 pub mod pacing;

@@ -6,9 +6,11 @@
 //! chegam nas próximas tandas — a estrutura de ports/DTOs/erros já é a
 //! definitiva.
 
+pub mod admin_and_user;
 pub mod admin_reset_user_password;
 pub mod check_ergonomic_safety;
 pub mod confirm_password_reset;
+pub mod dashboard;
 pub mod get_user_key_performance;
 pub mod get_user_progress;
 pub mod lesson_performance;
@@ -26,9 +28,13 @@ pub mod submit_progress_card;
 pub mod submit_typing_session;
 pub mod update_user_layout;
 
+pub use admin_and_user::{GetAdminSettings, GetUser, UpdateAdminSettings};
 pub use admin_reset_user_password::AdminResetUserPassword;
 pub use check_ergonomic_safety::CheckErgonomicSafety;
 pub use confirm_password_reset::ConfirmPasswordReset;
+pub use dashboard::{
+    GetDashboardHabits, GetDashboardMastery, GetDashboardProximity, shift_local_date,
+};
 pub use get_user_key_performance::GetUserKeyPerformance;
 pub use get_user_progress::{GetUserProgress, ResetProgress};
 pub use lesson_performance::GetLessonPerformance;
