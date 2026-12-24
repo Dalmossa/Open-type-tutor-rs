@@ -1,11 +1,18 @@
 [package]
 name = "application"
-description = "Casos de uso + DTOs (orquestra domínio e contratos de repositório). Depende apenas de `domain`."
+description = "Casos de uso + DTOs (orquestra domínio e contratos de repositório/ports). Depende apenas de `domain`."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# F0: sem dependências declaradas (lint `unused_dependencies` do cargo é gate).
-# Em F2 entra `domain = { path = "../domain" }` — primeiro caso de uso real.
-
+# F2: dependências do épico (ADR-025/026): `domain` (contratos do núcleo),
+# thiserror (erros agregados), serde derive (DTOs de entrada/saída), chrono
+# (clock injetado nos casos de uso). Versões verificadas em 2026-12-24.
 [dependencies]
+domain = { path = "../domain" }
+thiserror = "2.0.24"
+serde = { version = "1.0.230", features = ["derive"] }
+chrono = "0.4.46"
+
+[dev-dependencies]
+serde_json = "1.0.157"
