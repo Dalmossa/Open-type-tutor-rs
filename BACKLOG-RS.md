@@ -40,9 +40,11 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 ## F3 — Infrastructure (SQLite, auth, rate limit)
 
-- [ ] **F3.1** Migrações SQL reproduzindo o schema final das 17 migrações da referência (ADR-027) + verificação de paridade com `data/opentype.sqlite` da referência
-- [ ] **F3.2** Seeds: currículo pedagógico (`pedagogicalCurriculum`) + corpus de 500 frases ASCII (`frases-motivacionais.md` → `phraseCorpus.ts`)
-- [ ] **F3.3** 13 repositórios SQLite (interface ↔ implementação), incluindo `phraseCorpus` e datas/horas no formato da referência
+- [x] **F3.1** Migrações SQL reproduzindo o schema final das 17 migrações da referência (ADR-027) + verificação de paridade com `data/opentype.sqlite` da referência
+- [x] **F3.2** Seeds: currículo pedagógico (`pedagogicalCurriculum`) + corpus de 500 frases ASCII (`frases-motivacionais.md` → `phraseCorpus.ts`)
+- [~] **F3.3** 13 repositórios SQLite (interface ↔ implementação), incluindo `phraseCorpus` e datas/horas no formato da referência — **corpus de 500 frases + `InMemoryNGramRepository` portados** (F3.4 da execução: `normalize_ascii`, cache de ~800k substrings, word lists verbatim, fallback de combinações via LCG, teto de 100); faltam os 13 repositórios SQLite
+  - Formatos verificados no banco vivo (dump 2026-12-24): datas ISO com `Z` (exceto `admin_settings.updatedAt` = formato TypeORM `YYYY-MM-DD HH:MM:SS`); JSON camelCase em metrics/keystrokes/targetKeys/keysPracticed/keyCounts/insecureKeys; booleanos 0/1
+  - Insight de paridade: o teste "ordena frases por cobertura" da referência só vale porque o teto de 100 corta antes das palavras — portado com o teto fiel
 - [ ] **F3.4** Auth: `BcryptPasswordHasher` (12 rounds), `JwtTokenService` (HS256, access 15m/refresh 30d rotativo), `Sha256TokenHasher`, `AuthPasswordValidator`, `InMemoryRateLimiter` — validar compatibilidade de hashes/tokens com a referência (ADR-028)
 - [ ] **F3.5** Logger estruturado (tracing) + leitura de env (`PORT`, `DB_PATH`, `JWT_SECRET`, `CORS_ORIGINS`)
 
@@ -57,7 +59,7 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 ## F5 — Paridade e benchmarks
 
 - [ ] **F5.1** e2e `fullFlow` paridade (HTTP→use case→domínio→repo→SQLite), espelhando `src/e2e/fullFlow.test.ts`
-- [ ] **F5.2** Harness A/B: mesmas requisições contra referência (`dist/`) e Rust; diff JSON
+- [ ] **F5.2** Harness A/B: mesmas requisições contra referência (`dist/`) e Rust; diff JSON — **tolerar a não-determinismo do fallback de combinações** do `getPatterns` (`Math.random` na referência; LCG no port): diff cego nas rotas que expõem padrões de reforço quando o fallback dispara (<10 padrões)
 - [ ] **F5.3** RNF06: submit `p95 ≤ 150ms` (1500 eventos) com autocannon, metodologia `docs/BENCH_ENV.md`
 - [ ] **F5.4** RNF11: dashboard `p95 ≤ 500ms` (1 ano de dados, por semana)
 
