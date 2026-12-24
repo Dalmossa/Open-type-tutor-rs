@@ -29,8 +29,8 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 ## F2 — Application (casos de uso + DTOs)
 
-- [ ] **F2.1** Ports: `IPasswordHasher`, `IPasswordValidator`, `ITokenService`, `ITokenHasher`, `IRateLimiter`
-- [ ] **F2.2** Auth: `RegisterUser`, `Login`, `RefreshToken`, `RequestPasswordReset`, `ConfirmPasswordReset`, `AdminResetUserPassword` — RN01–RN05
+- [x] **F2.1** Ports: `IPasswordHasher`, `IPasswordValidator`, `ITokenService`, `ITokenHasher`, `IRateLimiter`
+- [x] **F2.2** Auth: `RegisterUser`, `Login`, `RefreshToken`, `RequestPasswordReset`, `ConfirmPasswordReset`, `AdminResetUserPassword` — RN01–RN05
 - [ ] **F2.3** Sessões: `StartTypingSession`, `StartFirstSession`, `PauseTypingSession`, `ResumeTypingSession`, `SubmitTypingSession` (idempotente RN14; descarte de dados insuficientes RN22), `AbandonTypingSession` — RN11–RN22
 - [ ] **F2.4** Lições/progresso: `ListLessons`, `GetLesson`, `GetNextPedagogicalLesson`, `GetReinforcementLesson`, `GetLessonPacingStatus`, `GetLessonPerformance`, `GetUserProgress`, `GetUserKeyPerformance`, `SubmitProgressCard`, `GetPracticeStatus`, `CheckErgonomicSafety`, `ResetProgress`, `UpdateUserLayout` — RN23–RN34
 - [ ] **F2.5** Dashboard/admin/usuário: `GetDashboardHabits`, `GetDashboardMastery`, `GetDashboardProximity`, `GetAdminSettings`, `UpdateAdminSettings`, `GetUser` — RN33–RN40
