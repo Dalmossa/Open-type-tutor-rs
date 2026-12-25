@@ -13,3 +13,6 @@ __pycache__/
 
 # deps do bench Node (autocannon) — o lockfile é versionado, node_modules não
 bench/node_modules/
+
+# deps do web-smoke Node (puppeteer-core) — idem
+scripts/web-smoke/node_modules/

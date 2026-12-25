@@ -1,0 +1,14 @@
+{
+  "name": "opentype-web-smoke",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Smoke de integração web × API Rust (F6): fluxos de API + browser headless (console/network errors).",
+  "type": "module",
+  "scripts": {
+    "api": "node api-flows.mjs",
+    "browser": "node browser-smoke.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}
