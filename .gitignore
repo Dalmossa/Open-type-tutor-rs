@@ -10,3 +10,6 @@ Cargo.lock.bak
 __pycache__/
 *.pyc
 .DS_Store
+
+# deps do bench Node (autocannon) — o lockfile é versionado, node_modules não
+bench/node_modules/

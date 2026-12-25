@@ -1,0 +1,14 @@
+{
+  "name": "opentype-bench",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Benchmarks RNF06 (submit) e RNF11 (dashboard) do OpenType Tutor com autocannon — F5.3/F5.4. Mesma metodologia do docs/BENCH_ENV.md e de bench/benchHarness.ts da referência.",
+  "type": "module",
+  "scripts": {
+    "bench": "node submit.mjs",
+    "bench:dashboard": "node dashboard.mjs"
+  },
+  "devDependencies": {
+    "autocannon": "^9.0.0"
+  }
+}
