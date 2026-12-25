@@ -65,5 +65,5 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 ## F6 — Integração com a web existente
 
-- [ ] **F6.1** Apontar `web/.env` (`BACKEND_URL`) para a API Rust; smoke dos fluxos de `docs/UI-UX-SRD.md`
-- [ ] **F6.2** Registro desta fase em `TASK_PROGRESS-RS.md` com números medidos
+- [x] **F6.1** Apontar `web/.env` (`BACKEND_URL`) para a API Rust; smoke dos fluxos de `docs/UI-UX-SRD.md` — o web **não** foi editado (repo de referência read-only): o default `BACKEND_URL` já é `http://localhost:3000` (`.env.example` + `next.config.ts`), então o cutover é subir a API Rust na 3000 (D3 confirmado) e passá-lo explícito via env. Smoke em `scripts/web-smoke/`: **`api-flows.mjs` 68/68** (contrato dos fluxos §5/§6, direto + via proxy `/api` do web) e **`browser-smoke.mjs`** (Chrome headless: registro via server action → cookies httpOnly → navegação pela área do aluno) com **zero console/network errors reais**. Fluxo admin verificado à parte (promoção + GET/PATCH `/admin/settings` 200).
+- [x] **F6.2** Registro desta fase em `TASK_PROGRESS-RS.md` com números medidos — marco **M10** + status de cutover + achados (rate limiter de login, `/app/session` inexistente, favicon).
