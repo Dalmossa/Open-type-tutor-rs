@@ -29,6 +29,56 @@ Registro de marcos, evidências (gates) e números medidos. Convenção herdada 
 
 | M8 (F4 completo) | **Apresentação completa — contrato REST idêntico**: 26 rotas nos 10 controllers da referência (`/auth/*`, `/users/*`, `/lessons/*`, `/sessions/*`, `/me/*` pedagogical+progress+dashboard, `/admin/*`, `/health`) com mesmos métodos/status (register 201; demais 200); `StartFirstSession` **não** roteado (verificado: a referência não o expõe — paridade de contrato manda). **Error mapping (RNF02):** catálogo `ERROR_CODES` espelhado literalmente (27 códigos travados por teste); `DomainError` mantém mensagem própria + status do catálogo; `UseCaseError::Token` mapeia o caminho de **refresh** (`REFRESH_TOKEN_EXPIRED`/`INVALID_REFRESH_TOKEN` — decisão do port F3 cumprida); storage/port nunca vazam (500 INTERNAL, detalhe só no log). **Validators (ADR-011):** equivalente Zod com `zodErrorMap` pt-BR (issues acumulados como `safeParse`; strict = `unrecognized_keys` — PRD §13.1; paths `keystrokes.N.campo`; exceção `DEAD_KEY_COMPOSE` TASK-084). **Descoberta de paridade:** JSON malformado e body >1mb respondem **500 INTERNAL** (não 400/413) — erros do body-parser não são `HttpException` nem têm `.code`, o filtro da referência cai em INTERNAL (verificado no node da referência; nenhum teste da referência trava o comportamento). **Guards:** Bearer com prefixo exigido (mutação 3 do ADR-024), `TOKEN_EXPIRED`/`INVALID_TOKEN`, admin 403/401; ordem tower corrigida (última `route_layer` é a mais externa). **Rate limit:** login 10/15min e refresh 30/15min como route layers — respondem **antes** do use case (paridade do e2e), `Retry-After = ceil(ms/1000)`, chave `prefixo:ip` com fallback `unknown`. **Composition root único** (`composition.rs` + binário fino — ADR-024 Rust): main lê env, abre SQLite (WAL/migrate/seed), serve em `PORT` (default 3000) com `ConnectInfo`; CORS só com `CORS_ORIGINS`. **Deps verificadas (Lei 5/ADR-025, 2026-12-24):** axum 0.8.9 (docs.rs: sintaxe `{id}`, `serve`, re-export `ServiceExt`), tower-http 0.7.1 cors (http ^1 = compatível), tokio 1.55.0, chrono 0.4.46. Smoke test do binário release: health → register → login → /users/me com Bearer ✓. | **628 testes** (285 domain + 115 application + 113 infrastructure + 41 server unit + 74 server contract) · fmt ✓ · clippy 0 ✓ · release ✓ (30,8s) | `245fa6f` + `f309b9f` |
 
+| M9 (F5 completo) | **Paridade e benchmarks — contrato provado idêntico e mais rápido que a referência**. **F5.1** `fullFlow` e2e portado (`crates/server/tests/fullflow.rs`, 6 testes): fluxo completo + RN14 idempotente + RNF08 refresh + RN16/RN17 + wiring do rate limit (app isolado por cenário, 429+Retry-After) + as 6 rotas recuperadas (admin settings/lesson pacing com SQLite real); o teste estrutural TOKENS↔providers vira "nenhuma rota morta" (grafo único por construção). **F5.2** Harness A/B `scripts/ab_parity.py` (stdlib pura): mesmas requisições contra a referência (rodada do fonte via tsx, Node 24/ABI 137 — o `dist/` commitado é anterior ao ADR-024; cópia do banco, D1) e o Rust release; **42/42 passos em paridade**, reforço comparado às cegas (fallback `Math.random`/LCG). Apanhou **3 bugs reais**, corrigidos: (1) RN14 f64 de 17 dígitos reload 1 ulp acima → `arbitrary_precision` + `ExactF64` (**ADR-031**); (2) `timezone` faltando no `PATCH /users/me` (a anotação TS do controller mente em runtime — o wire real é o `UserProfileDTO`); (3) máscara de teste por `Value` re-parseado (o `fullFlow` comparava f64 lossy igual nos dois corpos). **F5.3/F5.4** Benchmarks autocannon (mesma máquina, i7-1165G7): **RNF06 submit p95 18,5ms ATENDIDO** (referência 67,0ms → Rust **3,6× mais rápida**; **ADR-030 mantido**, sem `spawn_blocking`); **RNF11 dashboard p95 4,7ms ATENDIDO** (365 agregados; pré-computação ADR-020 lê ≤90 por request). **ADR-032** registra o desvio de data do cartão (D4): port em UTC vs fuso do servidor na referência — o campo está **fora do wire** (helper de domínio), zero impacto de paridade de API; alternativas de uma linha ficam para o usuário decidir. Deps do bench verificadas (Lei 5): autocannon 9 (JS puro, sem módulo nativo). | **638 testes** (285 domain + 115 application + 117 infrastructure + 41 server unit + 6 fullflow + 74 contract) · fmt ✓ · clippy 0 ✓ · release ✓ | `78d23cd` + `8f7e3ac` + `d047787` + `82f70c4` + `dde35cb` |
+
 ## Números medidos
 
-(nenhum ainda — benchmarks RNF06/RNF11 chegam no F5)
+### Ambiente (bench F5.3/F5.4 — mesma máquina para Rust e referência)
+
+| Componente | Especificação |
+|---|---|
+| CPU | 11th Gen Intel Core i7-1165G7 @ 2.80GHz (8 núcleos lógicos) — mesmo modelo do baseline do `BENCH_ENV.md` |
+| RAM | 7.5 GiB |
+| SO | Linux 7.3.5-070305-generic |
+| Rust | release (otimizado) · rusqlite 0.44 bundled (WAL) · axum 0.8.9 · tokio 1.55 |
+| Referência | NestJS 12 + better-sqlite3 (Node 24.21.0 / ABI 137) · tsx a partir do fonte |
+| Ferramenta | autocannon 9 (10 conexões, 10s) · p95 calculado à mão (metodologia `BENCH_ENV.md`) |
+
+### RNF06 — submit (1500 eventos, ~150KB)
+
+| Métrica | Rust (axum/rusqlite) | Referência (mesma máquina) |
+|---|---|---|
+| **p95** | **18,5ms** ✅ (alvo ≤150ms) | **67,0ms** |
+| média | 14,4ms | 37,6ms |
+| p50 / p90 / p97.5 / p99 | 14,0 / 17,0 / 19,0 / 21,0ms | 35,0 / 64,0 / 71,0 / 75,0ms |
+| requisições (10s) | 6720 (672 rps) | 2619 (262 rps) |
+| throughput | 280 KiB/s | 142 KiB/s |
+| non-2xx | 0 | 0 |
+| submit frio (cálculo completo) | 21,7ms | 41,0ms |
+| RSS pico (VmHWM) | 164,5 MiB | 57,3 MiB |
+
+**Veredito: RNF06 ATENDIDO** (p95 18,5ms ≤ 150ms, 0 non-2xx). Rust é **3,6× mais rápido** que a referência na mesma máquina (p95) e 2,6× em throughput.
+
+**ADR-030 (rusqlite síncrono): MANTIDO.** O gatilho de revisão era "regressão contra a referência sob concorrência" — não há: o Rust está 3,6× **abaixo** da referência. `spawn_blocking` não é necessário.
+
+**Achado (RSS):** o pico do Rust (164,5 MiB) é ~3× o da referência (57,3 MiB), dominado pelo cache de n-gramas (~800k substrings) construído **eager** no composition root mesmo para rotas que não o usam (submit); a referência constrói sob demanda. Não viola RNF (os alvos são latência). Otimização futura possível: lazy init do cache — registrado, não corrigido (fora do escopo F5).
+
+### RNF11 — dashboard (1 ano de dados)
+
+| Métrica | Rust |
+|---|---|
+| **p95** | **4,7ms** ✅ (alvo ≤500ms) |
+| média | 1,9ms |
+| p50 / p90 / p97.5 / p99 | 2,0 / 3,0 / 5,0 / 7,0ms |
+| requisições (10s) | 45341 (4123 rps) |
+| throughput | 37,0 MiB/s |
+| non-2xx | 0 |
+| RSS pico (VmHWM) | 149,8 MiB |
+
+**Veredito: RNF11 ATENDIDO** (p95 4,7ms ≤ 500ms — ~100× de folga). A pré-computação (ADR-020) faz o trabalho: a rota lê ≤90 `DailyMetricsAggregate` (janela de tendência) independentemente do tamanho do histórico (365 agregados semeados).
+
+**Nota de paridade:** o `bench:dashboard` da referência semeia 500 *sessões* — que o dashboard não lê (só lê agregados) — medindo um dashboard de agregados vazios; o próprio `BENCH_ENV.md` registra RNF11 como "Pendente implementação". Aqui o seed são os 365 agregados diários que o PRD/`BENCH_ENV.md` descrevem (chaves de data no fuso local do perfil, RN37) — o pior caso real.
+
+### Paridade de contrato (F5.2)
+
+**42/42 passos em paridade** (harness A/B `scripts/ab_parity.py`): health, auth (register/login/refresh/rotacionar), recuperação de senha (forgot/reset/devToken), usuários (me/layout), lições (lista/detalhe/filtros), sessões (start/pause/resume/submit + RN14 idempotente + posse RN17), reforço (comparação às cegas), progresso, key-performance, practice-status, lesson-pacing, lessons-performance, pedagógica, dashboard ×3, ergonômico, admin settings (get/patch/validação/403/401), guards anônimos. Três bugs reais corrigidos no caminho (M9 + ADR-031).

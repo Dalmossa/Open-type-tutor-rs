@@ -58,10 +58,10 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 
 ## F5 — Paridade e benchmarks
 
-- [ ] **F5.1** e2e `fullFlow` paridade (HTTP→use case→domínio→repo→SQLite), espelhando `src/e2e/fullFlow.test.ts`
-- [ ] **F5.2** Harness A/B: mesmas requisições contra referência (`dist/`) e Rust; diff JSON — **tolerar a não-determinismo do fallback de combinações** do `getPatterns` (`Math.random` na referência; LCG no port): diff cego nas rotas que expõem padrões de reforço quando o fallback dispara (<10 padrões)
-- [ ] **F5.3** RNF06: submit `p95 ≤ 150ms` (1500 eventos) com autocannon, metodologia `docs/BENCH_ENV.md`
-- [ ] **F5.4** RNF11: dashboard `p95 ≤ 500ms` (1 ano de dados, por semana)
+- [x] **F5.1** e2e `fullFlow` paridade (HTTP→use case→domínio→repo→SQLite), espelhando `src/e2e/fullFlow.test.ts` — `crates/server/tests/fullflow.rs` (6 testes): fluxo completo + RN14 + RNF08 + RN16/RN17 + wiring do rate limit (app isolado por cenário) + as 6 rotas recuperadas (admin settings/lesson pacing com SQLite real). O teste estrutural TOKENS↔providers vira "nenhuma rota morta" (grafo único por construção). Fixture espelha o banco de teste da referência (só migrações + a lição fixture).
+- [x] **F5.2** Harness A/B: `scripts/ab_parity.py` (stdlib pura) — mesmas requisições contra a referência (rodada do fonte via tsx, Node 24/ABI 137; cópia do banco — D1) e o Rust (release); diff JSON com normalização explícita; reforço comparado **às cegas** (fallback `Math.random`/LCG). **42/42 passos em paridade.** Apanhou 3 bugs reais (corrigidos): RN14 f64 de 17 dígitos (ADR-031), `timezone` faltando no `PATCH /users/me`, e a máscara de teste por `Value` re-parseado.
+- [x] **F5.3** RNF06: submit `p95 ≤ 150ms` (1500 eventos) — **ATENDIDO: p95 18,5ms** (Rust, `bench/submit.mjs` + autocannon 9, 10 conexões/10s, 0 non-2xx). Mesma máquina: referência **67,0ms** → Rust **3,6× mais rápida**; **ADR-030 mantido** (sem regressão, sem `spawn_blocking`).
+- [x] **F5.4** RNF11: dashboard `p95 ≤ 500ms` (1 ano de dados) — **ATENDIDO: p95 4,7ms** (365 agregados diários, `bench/dashboard.mjs`, 4.123 req/s, 0 non-2xx). A pré-computação (ADR-020) faz o trabalho: lê ≤90 agregados por request.
 
 ## F6 — Integração com a web existente
 
