@@ -49,6 +49,22 @@ pub const REFRESH_POLICY: RateLimitPolicy = RateLimitPolicy {
     window_ms: 900_000,
 };
 
+// Novas políticas para fluxos de recuperação de senha — desvios documentados em ADR-033.
+// Referência original: login 10/15min, refresh 30/15min.
+// Aplicação: forgot-password 5/15min, reset-password 10/15min.
+// Mensagem diferenciada para não confundir com errors de login.
+pub const FORGOT_POLICY: RateLimitPolicy = RateLimitPolicy {
+    key_prefix: "forgot_password",
+    max_attempts: 5,
+    window_ms: 900_000,
+};
+
+pub const RESET_POLICY: RateLimitPolicy = RateLimitPolicy {
+    key_prefix: "reset_password",
+    max_attempts: 10,
+    window_ms: 900_000,
+};
+
 /// Estado mínimo do middleware (limiter + política).
 #[derive(Clone)]
 pub struct RateLimitState {
@@ -85,6 +101,10 @@ pub async fn rate_limit(
             "Muitas tentativas de login. Tente novamente mais tarde",
         ));
 
+    let message = match state.policy.key_prefix {
+        "forgot_password" | "reset_password" => "Muitas tentativas. Tente novamente mais tarde",
+        _ => message,
+    };
     let api_error = ApiError::new("TOO_MANY_REQUESTS", message, status);
     let mut response = api_error.into_response();
     response.headers_mut().insert(

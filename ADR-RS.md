@@ -105,3 +105,9 @@ Numeração continuada: `docs/ADR.md` contém ADR-001…ADR-024 da implementaç�
 - **Desvio documentado (conforme o constraint F5):** referência = fuso do **servidor**; port = **UTC**. Efeito colateral: cartões criados perto da meia-noite no fuso do usuário podem mostrar o dia UTC adjacente no texto colável (o DTO mantém o ISO completo — a informação não se perde).
 - **Alternativas (mudança de uma linha, se o usuário preferir):** (a) fuso do servidor via `chrono::Local` (paridade exata com a referência, mas importa o não-determinismo e torna os testes dependentes de TZ); (b) fuso do **usuário** via `UserProfile.timezone`/`Timezone` já carregado (sugestão do D4 — melhor que a referência, mas diverge mais dela). Nenhuma das duas foi adotada sem decisão do usuário.
 - **Consequências:** a paridade de API é intacta (campo fora do wire); o desvio de fuso fica registrado e reversível; o D4 permanece aberto **apenas** para a escolha de fuso (servidor vs usuário vs UTC), não para a paridade de contrato.
+
+## ADR-033: rate limit na recuperação de senha
+- Status: proposta
+- Decisão: 5 (forgot) e 10 (reset) requisições por 15 min; resposta 429.
+- Desvio: a referência não limita essas rotas (ADR-028).
+- Pendência: validar a chave do limite atrás do proxy do Next.js.

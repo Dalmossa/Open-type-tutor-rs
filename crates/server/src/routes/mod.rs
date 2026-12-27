@@ -28,7 +28,7 @@ use axum::routing::{get, post};
 
 use crate::error::ApiError;
 use crate::guards::{admin_guard, auth_guard};
-use crate::rate_limit::{LOGIN_POLICY, REFRESH_POLICY, RateLimitState, rate_limit};
+use crate::rate_limit::{FORGOT_POLICY, LOGIN_POLICY, RESET_POLICY, REFRESH_POLICY, RateLimitState, rate_limit};
 use crate::state::AppState;
 
 /// Monta o router completo — o equivalente Rust de `createNestApp` (sem
@@ -51,6 +51,20 @@ pub fn router(state: AppState) -> Router {
         },
         rate_limit,
     );
+    let forgot_limit = middleware::from_fn_with_state(
+        RateLimitState {
+            limiter: state.rate_limiter.clone(),
+            policy: FORGOT_POLICY,
+        },
+        rate_limit,
+    );
+    let reset_limit = middleware::from_fn_with_state(
+        RateLimitState {
+            limiter: state.rate_limiter.clone(),
+            policy: RESET_POLICY,
+        },
+        rate_limit,
+    );
 
     // Públicas: auth básico, recuperação de senha e health.
     let public = Router::new()
@@ -61,8 +75,14 @@ pub fn router(state: AppState) -> Router {
             "/auth/refresh",
             post(auth::refresh).route_layer(refresh_limit),
         )
-        .route("/auth/forgot-password", post(auth::forgot_password))
-        .route("/auth/reset-password", post(auth::reset_password));
+        .route(
+            "/auth/forgot-password",
+            post(auth::forgot_password).route_layer(forgot_limit),
+        )
+        .route(
+            "/auth/reset-password",
+            post(auth::reset_password).route_layer(reset_limit),
+        );
 
     // Rotas de admin (reset de senha + settings) — grupo só seu com
     // auth+admin (ADR-024: política de acesso por construção, não por
