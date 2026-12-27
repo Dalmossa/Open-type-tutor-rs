@@ -290,13 +290,21 @@ mod resolve_ip_tests {
 
     #[test]
     fn rn41_ignora_cabecalho_de_origem_nao_confiavel() {
-        let r = resolve_ip(Some(ip("203.0.113.9")), Some(ip("127.0.0.1")), &xff("1.2.3.4"));
+        let r = resolve_ip(
+            Some(ip("203.0.113.9")),
+            Some(ip("127.0.0.1")),
+            &xff("1.2.3.4"),
+        );
         assert_eq!(r, Some(ip("203.0.113.9")));
     }
 
     #[test]
     fn rn41_proxy_confiavel_usa_o_ultimo_valor() {
-        let r = resolve_ip(Some(ip("127.0.0.1")), Some(ip("127.0.0.1")), &xff("1.2.3.4, 198.51.100.7"));
+        let r = resolve_ip(
+            Some(ip("127.0.0.1")),
+            Some(ip("127.0.0.1")),
+            &xff("1.2.3.4, 198.51.100.7"),
+        );
         assert_eq!(r, Some(ip("198.51.100.7")));
     }
 

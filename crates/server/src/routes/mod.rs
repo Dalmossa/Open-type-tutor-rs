@@ -28,7 +28,9 @@ use axum::routing::{get, post};
 
 use crate::error::ApiError;
 use crate::guards::{admin_guard, auth_guard};
-use crate::rate_limit::{FORGOT_POLICY, LOGIN_POLICY, RESET_POLICY, REFRESH_POLICY, RateLimitState, rate_limit};
+use crate::rate_limit::{
+    FORGOT_POLICY, LOGIN_POLICY, REFRESH_POLICY, RESET_POLICY, RateLimitState, rate_limit,
+};
 use crate::state::AppState;
 
 /// Monta o router completo — o equivalente Rust de `createNestApp` (sem

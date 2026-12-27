@@ -46,6 +46,20 @@ impl ConfigError {
 impl EnvConfig {
     /// Lê do ambiente real e valida.
     pub fn from_env() -> Result<Self, ConfigError> {
+        if std::env::var("NODE_ENV").as_deref() == Ok("production") {
+            for key in [
+                "SMTP_HOST",
+                "SMTP_PORT",
+                "SMTP_USER",
+                "SMTP_PASS",
+                "MAIL_FROM",
+                "WEB_BASE_URL",
+            ] {
+                if !std::env::var(key).is_ok_and(|value| !value.trim().is_empty()) {
+                    return Err(ConfigError::new(format!("{key} é obrigatório")));
+                }
+            }
+        }
         Self::parse(&|key| std::env::var(key).ok())
     }
 
