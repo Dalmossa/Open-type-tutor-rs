@@ -49,6 +49,22 @@ pub const REFRESH_POLICY: RateLimitPolicy = RateLimitPolicy {
     window_ms: 900_000,
 };
 
+// Novas políticas para fluxos de recuperação de senha — desvios documentados em ADR-033.
+// Referência original: login 10/15min, refresh 30/15min.
+// Aplicação: forgot-password 5/15min, reset-password 10/15min.
+// Mensagem diferenciada para não confundir com errors de login.
+pub const FORGOT_POLICY: RateLimitPolicy = RateLimitPolicy {
+    key_prefix: "forgot_password",
+    max_attempts: 5,
+    window_ms: 900_000,
+};
+
+pub const RESET_POLICY: RateLimitPolicy = RateLimitPolicy {
+    key_prefix: "reset_password",
+    max_attempts: 10,
+    window_ms: 900_000,
+};
+
 /// Estado mínimo do middleware (limiter + política).
 #[derive(Clone)]
 pub struct RateLimitState {
@@ -85,6 +101,10 @@ pub async fn rate_limit(
             "Muitas tentativas de login. Tente novamente mais tarde",
         ));
 
+    let message = match state.policy.key_prefix {
+        "forgot_password" | "reset_password" => "Muitas tentativas. Tente novamente mais tarde",
+        _ => message,
+    };
     let api_error = ApiError::new("TOO_MANY_REQUESTS", message, status);
     let mut response = api_error.into_response();
     response.headers_mut().insert(
@@ -95,14 +115,58 @@ pub async fn rate_limit(
     response
 }
 
-/// IP do cliente — `ConnectInfo` quando o server foi montado com
-/// `into_make_service_with_connect_info` (produção); `"unknown"` quando não
-/// há (testes via `oneshot`), paridade do `req.ip ?? 'unknown'`.
+/// Resolve o IP do cliente considerando proxy confiável.
+///
+/// Lógica:
+/// - Se o IP de conexão (peer) não corresponde ao IP do proxy confiável,
+///   retorna o IP direto (peer).
+/// - Se corresponde ao proxy confiável, extrai o último IP da string
+///   X-Forwarded-For (último valor = IP real do cliente atrás da cadeia de proxies).
+fn resolve_ip(
+    peer: Option<std::net::IpAddr>,
+    trusted: Option<std::net::IpAddr>,
+    headers: &axum::http::HeaderMap,
+) -> Option<std::net::IpAddr> {
+    let peer = peer?.to_canonical();
+    if trusted.map(|ip| ip.to_canonical()) != Some(peer) {
+        return Some(peer);
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse().ok())
+        .or(Some(peer))
+}
+
+/// IP do cliente — usa resolve_ip com TRUSTED_PROXY_IP.
 fn client_id(request: &Request) -> String {
-    request
+    // IP direto da conexão (via ConnectInfo ou "unknown" em testes)
+    let direct_ip = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|connect| connect.0.ip().to_string())
+        .map(|connect| connect.0.ip())
+        .map(|ip| ip.to_canonical());
+
+    // IP do proxy confiável (se configurado)
+    let trusted_ip = std::env::var("TRUSTED_PROXY_IP")
+        .ok()
+        .and_then(|ip_str| ip_str.parse::<std::net::IpAddr>().ok())
+        .map(|ip| ip.to_canonical());
+
+    // Resolve o IP usando a lógica de proxy
+    // Se direct_ip for None, passamos None para resolve_ip
+    let resolved = if let Some(peer) = &direct_ip {
+        resolve_ip(Some(*peer), trusted_ip, request.headers())
+    } else {
+        // Sem IP direto disponível
+        resolve_ip(None, trusted_ip, request.headers())
+    };
+
+    resolved
+        .map(|ip| ip.to_string())
         .unwrap_or_else(|| "unknown".to_string())
 }
 
@@ -205,5 +269,50 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         assert_eq!(client_id(&request), "unknown");
+    }
+}
+
+#[cfg(test)]
+mod resolve_ip_tests {
+    use super::resolve_ip;
+    use axum::http::{HeaderMap, HeaderValue};
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    fn xff(v: &'static str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static(v));
+        h
+    }
+
+    #[test]
+    fn rn41_ignora_cabecalho_de_origem_nao_confiavel() {
+        let r = resolve_ip(
+            Some(ip("203.0.113.9")),
+            Some(ip("127.0.0.1")),
+            &xff("1.2.3.4"),
+        );
+        assert_eq!(r, Some(ip("203.0.113.9")));
+    }
+
+    #[test]
+    fn rn41_proxy_confiavel_usa_o_ultimo_valor() {
+        let r = resolve_ip(
+            Some(ip("127.0.0.1")),
+            Some(ip("127.0.0.1")),
+            &xff("1.2.3.4, 198.51.100.7"),
+        );
+        assert_eq!(r, Some(ip("198.51.100.7")));
+    }
+
+    #[test]
+    fn rn41_clientes_pelo_mesmo_proxy_tem_ips_distintos() {
+        let proxy = Some(ip("127.0.0.1"));
+        let a = resolve_ip(proxy, proxy, &xff("198.51.100.1"));
+        let b = resolve_ip(proxy, proxy, &xff("198.51.100.2"));
+        assert_ne!(a, b);
     }
 }

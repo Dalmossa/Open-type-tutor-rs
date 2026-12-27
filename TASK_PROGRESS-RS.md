@@ -95,3 +95,11 @@ Registro de marcos, evidências (gates) e números medidos. Convenção herdada 
 | Cutover | web roda contra a API Rust na 3000 (**D3 confirmado**) |
 
 Erros capturados e **filtrados como benignos** (não são regressão de contrato): favicon 404 (o web não versiona `favicon.ico` — pré-existente, cosmético) e 1 server-action POST `ERR_ABORTED` cancelado pela própria navegação do smoke (`postData:[]`). Auth é cookie httpOnly (server actions) — o smoke autentica pelo fluxo real de registro, não injetando cookie. **Cutover completo com dados reais de usuário continua esperando o D1** (importação do banco da referência — o smoke usou DB temporário fresh).
+
+### Rate limit recuperação de senha (RN41, proposta)
+- Políticas `FORGOT_POLICY` (5/15min) e `RESET_POLICY` (10/15min) implementadas nas rotas `/auth/forgot-password` e `/auth/reset-password`
+- Chave de limite por IP usando `resolve_ip()` com `TRUSTED_PROXY_IP` e `X-Forwarded-For`
+- Limites isolados por cliente verdadeiro quando há proxy; múltiplos clientes atrás do mesmo proxy têm buckets separados
+- Resposta 429 diferenciada para forgot/reset (já diferenciada para login)
+- Testes: `cargo test --workspace` sem falhas; clippy sem avisos
+- Estratégia validada: origem não confiável ignora header; proxy confiável retorna IP real; dois clientes têm limites separados

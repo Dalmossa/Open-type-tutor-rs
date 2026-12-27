@@ -34,6 +34,9 @@ Fonte de verdade: `docs/PRD.md` + engines da referência (`src/domain/services/*
 - [x] **F2.3** Sessões: `StartTypingSession`, `StartFirstSession`, `PauseTypingSession`, `ResumeTypingSession`, `SubmitTypingSession` (idempotente RN14; descarte de dados insuficientes RN22), `AbandonTypingSession` — RN11–RN22
 - [x] **F2.4** Lições/progresso: `ListLessons`, `GetLesson`, `GetNextPedagogicalLesson`, `GetReinforcementLesson`, `GetLessonPacingStatus`, `GetLessonPerformance`, `GetUserProgress`, `GetUserKeyPerformance`, `SubmitProgressCard`, `GetPracticeStatus`, `CheckErgonomicSafety`, `ResetProgress`, `UpdateUserLayout` — RN23–RN34
 - [x] **F2.5** Dashboard/admin/usuário: `GetDashboardHabits`, `GetDashboardMastery`, `GetDashboardProximity`, `GetAdminSettings`, `UpdateAdminSettings`, `GetUser` — RN33–RN40
+
+- **Rate limit recuperação de senha**: políticas `FORGOT_POLICY` (5/15min) e `RESET_POLICY` (10/15min) nas rotas `/auth/forgot-password` e `/auth/reset-password`; chave por IP com `resolve_ip()` considerando `TRUSTED_PROXY_IP` e `X-Forwarded-For`; resposta 429 diferenciada.
+
 - [ ] **F2.6** Repositórios in-memory (dobros de teste espelhando os `InMemory*Repository` da referência) + DTOs de resposta
 
 > **Testes de referência ainda não portados** (produção já portada; cobertura via harness A/B do F5 + portar quando houver budget): `GetUserProgress.test.ts`, `GetUserKeyPerformance.test.ts`, `GetLesson.test.ts`, `PracticePacing.test.ts` (GetPracticeStatus/GetLessonPacingStatus), `GetDashboard*.test.ts` (versões compactas já portadas), `AdminSettings.test.ts`, `SubmitTypingSessionCompose.test.ts`, `nest-app.test.ts`/`fullFlow.test.ts` (e2e — cobertos pelo parity F5).

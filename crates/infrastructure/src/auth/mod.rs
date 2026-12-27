@@ -24,3 +24,4 @@ pub use password::{
 };
 pub use rate_limit::InMemoryRateLimiter;
 pub use token_hasher::Sha256TokenHasher;
+pub mod email_sender;

@@ -823,3 +823,15 @@ pub fn running_session(user_id: &str, lesson_id: &str, now: DateTime<Utc>) -> Ty
         .start(now)
         .expect("IDLE→RUNNING é transição válida")
 }
+
+/// Guarda as mensagens para os testes inspecionarem.
+#[derive(Default)]
+pub struct FakeEmailSender {
+    pub sent: std::sync::Mutex<Vec<crate::ports::email::EmailMessage>>,
+}
+
+impl crate::ports::email::EmailSender for FakeEmailSender {
+    fn send(&self, message: crate::ports::email::EmailMessage) {
+        self.sent.lock().unwrap().push(message);
+    }
+}

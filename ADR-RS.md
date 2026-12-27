@@ -105,3 +105,20 @@ Numeração continuada: `docs/ADR.md` contém ADR-001…ADR-024 da implementaç�
 - **Desvio documentado (conforme o constraint F5):** referência = fuso do **servidor**; port = **UTC**. Efeito colateral: cartões criados perto da meia-noite no fuso do usuário podem mostrar o dia UTC adjacente no texto colável (o DTO mantém o ISO completo — a informação não se perde).
 - **Alternativas (mudança de uma linha, se o usuário preferir):** (a) fuso do servidor via `chrono::Local` (paridade exata com a referência, mas importa o não-determinismo e torna os testes dependentes de TZ); (b) fuso do **usuário** via `UserProfile.timezone`/`Timezone` já carregado (sugestão do D4 — melhor que a referência, mas diverge mais dela). Nenhuma das duas foi adotada sem decisão do usuário.
 - **Consequências:** a paridade de API é intacta (campo fora do wire); o desvio de fuso fica registrado e reversível; o D4 permanece aberto **apenas** para a escolha de fuso (servidor vs usuário vs UTC), não para a paridade de contrato.
+
+## ADR-033: rate limit na recuperação de senha
+- Status: proposta
+- Decisão: 5 (forgot) e 10 (reset) requisições por 15 min; resposta 429.
+- Desvio: a referência não limita essas rotas (ADR-028).
+- Pendência: validar a chave do limite atrás do proxy do Next.js.
+- Estratégia de IP: web (Open-type-tutor-py/web) deve enviar header `X-Forwarded-For` contendo o IP do cliente como último valor recebido do proxy reverso. O backend resolve usando `resolve_ip()`: se `TRUSTED_PROXY_IP` bate com o IP da conexão, usa o último IP da string `X-Forwarded-For` (último da cadeia de proxies = cliente real); se não bate, usa IP direto da conexão. Isso isola limites por cliente verdadeiro quando há proxy, e permite que múltiplos clientes atrás do mesmo proxy tenham buckets separados.
+
+## ADR-WEB-001: manter o frontend em Next.js
+- Status: aceita
+- Contexto: a API foi reescrita em Rust; a web consome o mesmo contrato REST.
+- Decisão: manter Next.js. Não reescrever a interface agora.
+- Motivos: a interface já existe; reescrever custa tempo e traz risco em
+  teclado, acentos, gráficos e acessibilidade.
+- Custo aceito: tipos duplicados entre Rust e TypeScript.
+- Revisar se: compartilhar os motores de métricas no navegador virar
+  requisito, ou se aprender frontend em Rust virar objetivo do projeto.

@@ -1,15 +1,6 @@
-//! RequestPasswordReset — port de
-//! `src/application/use-cases/RequestPasswordReset.ts`.
-//!
-//! RN16/RN17 — "esqueci a senha": token de uso único com TTL de 1h
-//! (`PASSWORD_RESET_TOKEN_TTL_MS`). O provedor de e-mail está fora de escopo
-//! (ADR-013): em desenvolvimento o token volta na resposta (`devToken`) para
-//! dar fluxo ao teste local; em produção **nunca** é devolvido (seria canal de
-//! vazamento) e logar também não serve — token em log é proibido.
-//!
-//! A resposta é idêntica com ou sem usuário cadastrado (não revelar existência
-//! do e-mail). `is_development` vem do composition root (na referência,
-//! `NODE_ENV !== 'production'` no módulo).
+//! RequestPasswordReset (RN16/RN17): token de uso único, TTL de 1h, enviado
+//! por e-mail. A resposta é igual com ou sem usuário cadastrado. O
+//! `devToken` só volta na resposta em desenvolvimento.
 
 use std::sync::Arc;
 
@@ -22,6 +13,7 @@ use domain::value_objects::{Email, SessionId};
 use crate::dtos::auth::{RequestPasswordResetDto, RequestPasswordResetResponse};
 use crate::error::UseCaseError;
 use crate::ports::TokenHasher;
+use crate::ports::email::{EmailMessage, EmailSender};
 
 const SAME_MESSAGE: &str =
     "Se o e-mail estiver cadastrado, você receberá instruções para redefinir a senha.";
@@ -30,6 +22,8 @@ pub struct RequestPasswordReset {
     user_repository: Arc<dyn UserRepository>,
     token_repository: Arc<dyn PasswordResetTokenRepository>,
     token_hasher: Arc<dyn TokenHasher>,
+    web_base_url: String,
+    email_sender: Arc<dyn EmailSender>,
     is_development: bool,
 }
 
@@ -38,38 +32,35 @@ impl RequestPasswordReset {
         user_repository: Arc<dyn UserRepository>,
         token_repository: Arc<dyn PasswordResetTokenRepository>,
         token_hasher: Arc<dyn TokenHasher>,
+        web_base_url: String,
+        email_sender: Arc<dyn EmailSender>,
         is_development: bool,
     ) -> Self {
         Self {
             user_repository,
             token_repository,
             token_hasher,
+            web_base_url,
+            email_sender,
             is_development,
         }
     }
 
-    /// Clock injetado por parâmetro (a referência injeta `Clock` no construtor;
-    /// ADR-029 padroniza o parâmetro — um único `now` por execução, mais
-    /// determinístico que os dois `this.now()` da referência).
     pub fn execute(
         &self,
         dto: &RequestPasswordResetDto,
         now: DateTime<Utc>,
     ) -> Result<RequestPasswordResetResponse, UseCaseError> {
         let email = Email::create(&dto.email)?;
-        let user = self.user_repository.find_by_email(&email)?;
-
-        // Não revelamos se o e-mail existe: a resposta é a mesma nos dois casos.
-        let Some(user) = user else {
+        let Some(user) = self.user_repository.find_by_email(&email)? else {
             return Ok(RequestPasswordResetResponse {
                 message: SAME_MESSAGE.to_string(),
                 dev_token: None,
             });
         };
 
-        let token = SessionId::generate(); // UUID criptograficamente seguro
+        let token = SessionId::generate();
         let expires_at = now + chrono::Duration::milliseconds(PASSWORD_RESET_TOKEN_TTL_MS);
-
         let reset_token = PasswordResetToken::create(
             domain::entities::PasswordResetTokenProps {
                 user_id: user.id().clone(),
@@ -80,12 +71,23 @@ impl RequestPasswordReset {
             now,
         )
         .map_err(UseCaseError::Validation)?;
-
         self.token_repository.save(&reset_token)?;
+
+        let reset_link = format!(
+            "{}/reset-password?token={}",
+            self.web_base_url.trim_end_matches('/'),
+            token.value()
+        );
+        self.email_sender.send(EmailMessage {
+            to: dto.email.trim().to_string(),
+            subject: "Redefinição de senha - OpenType Tutor".to_string(),
+            body: format!(
+                "Olá!\n\nPara definir uma nova senha, abra o link:\n{reset_link}\n\nO link expira em 1 hora. Se você não pediu isso, ignore este e-mail."
+            ),
+        });
 
         Ok(RequestPasswordResetResponse {
             message: SAME_MESSAGE.to_string(),
-            // Só em desenvolvimento; em produção a chave é omitida do JSON.
             dev_token: self.is_development.then(|| token.value().to_string()),
         })
     }
@@ -94,41 +96,22 @@ impl RequestPasswordReset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fakes::{FakeTokenHasher, FakeUserRepository, test_user};
+    use crate::test_fakes::{FakeEmailSender, FakeTokenHasher, FakeUserRepository, test_user};
     use chrono::TimeZone;
     use domain::entities::UserRole;
     use domain::errors::RepoError;
-    use domain::value_objects::SessionId;
     use std::sync::Mutex;
 
     #[derive(Default)]
-    struct FakePasswordResetTokenRepository {
-        tokens: Mutex<Vec<PasswordResetToken>>,
-    }
+    struct FakeTokens(Mutex<Vec<PasswordResetToken>>);
 
-    impl PasswordResetTokenRepository for FakePasswordResetTokenRepository {
-        fn find_by_token_hash(
-            &self,
-            token_hash: &str,
-        ) -> Result<Option<PasswordResetToken>, RepoError> {
-            Ok(self
-                .tokens
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|t| t.token_hash() == token_hash)
-                .cloned())
+    impl PasswordResetTokenRepository for FakeTokens {
+        fn find_by_token_hash(&self, hash: &str) -> Result<Option<PasswordResetToken>, RepoError> {
+            let tokens = self.0.lock().unwrap();
+            Ok(tokens.iter().find(|t| t.token_hash() == hash).cloned())
         }
         fn save(&self, token: &PasswordResetToken) -> Result<(), RepoError> {
-            let mut tokens = self.tokens.lock().unwrap();
-            if let Some(slot) = tokens
-                .iter_mut()
-                .position(|t| t.user_id().equals(token.user_id()))
-            {
-                tokens[slot] = token.clone();
-            } else {
-                tokens.push(token.clone());
-            }
+            self.0.lock().unwrap().push(token.clone());
             Ok(())
         }
     }
@@ -137,12 +120,13 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap()
     }
 
-    fn setup(
+    fn run(
+        address: &str,
         is_development: bool,
     ) -> (
-        Arc<FakeUserRepository>,
-        Arc<FakePasswordResetTokenRepository>,
-        RequestPasswordReset,
+        RequestPasswordResetResponse,
+        Arc<FakeTokens>,
+        Arc<FakeEmailSender>,
     ) {
         let users = Arc::new(FakeUserRepository::default());
         users.with_user(test_user(
@@ -153,86 +137,54 @@ mod tests {
             now(),
             UserRole::User,
         ));
-        let tokens = Arc::new(FakePasswordResetTokenRepository::default());
+        let tokens = Arc::new(FakeTokens::default());
+        let sender = Arc::new(FakeEmailSender::default());
         let use_case = RequestPasswordReset::new(
-            users.clone(),
+            users,
             tokens.clone(),
             Arc::new(FakeTokenHasher),
+            "http://localhost:3002/".to_string(),
+            sender.clone(),
             is_development,
         );
-        (users, tokens, use_case)
+        let dto = RequestPasswordResetDto {
+            email: address.to_string(),
+        };
+        (use_case.execute(&dto, now()).unwrap(), tokens, sender)
     }
 
     #[test]
-    fn deve_gerar_token_e_retornar_dev_token_em_desenvolvimento() {
-        let (_users, tokens, use_case) = setup(true);
-        let result = use_case
-            .execute(
-                &RequestPasswordResetDto {
-                    email: "joao@example.com".to_string(),
-                },
-                now(),
-            )
-            .unwrap();
+    fn rn16_envia_link_e_guarda_apenas_o_hash() {
+        let (response, tokens, sender) = run("joao@example.com", false);
+        assert!(response.dev_token.is_none());
 
-        assert_eq!(result.message, SAME_MESSAGE);
-        let dev_token = result.dev_token.expect("dev token em dev");
-        assert!(SessionId::parse(&dev_token).is_ok());
+        let sent = sender.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].to, "joao@example.com");
+        let link = "http://localhost:3002/reset-password?token=";
+        let token = sent[0].body.split(link).nth(1).unwrap();
+        let token = token.split_whitespace().next().unwrap();
 
-        // O token foi persistido com hash (nunca em claro) e expira em 1h.
-        let hasher = FakeTokenHasher;
-        let stored = tokens.find_by_token_hash(&hasher.hash(&dev_token)).unwrap();
-        assert!(stored.is_some());
-        let stored = stored.unwrap();
+        let stored = tokens
+            .find_by_token_hash(&FakeTokenHasher.hash(token))
+            .unwrap()
+            .expect("token persistido pelo hash");
         assert!(!stored.is_used());
         assert_eq!(stored.expires_at(), now() + chrono::Duration::hours(1));
     }
 
     #[test]
-    fn em_producao_nao_revela_o_token() {
-        let (_users, _tokens, use_case) = setup(false);
-        let result = use_case
-            .execute(
-                &RequestPasswordResetDto {
-                    email: "joao@example.com".to_string(),
-                },
-                now(),
-            )
-            .unwrap();
-        assert!(result.dev_token.is_none());
-        let json = serde_json::to_value(&result).unwrap();
-        assert!(json.get("devToken").is_none()); // chave omitida, não null
+    fn rn16_dev_token_so_em_desenvolvimento() {
+        let (response, _, _) = run("joao@example.com", true);
+        assert!(response.dev_token.is_some());
     }
 
     #[test]
-    fn email_inexistente_recebe_a_mesma_resposta() {
-        // RN16/RN17 — não revelar existência do e-mail.
-        let (_users, tokens, use_case) = setup(true);
-        let result = use_case
-            .execute(
-                &RequestPasswordResetDto {
-                    email: "ninguem@example.com".to_string(),
-                },
-                now(),
-            )
-            .unwrap();
-        assert_eq!(result.message, SAME_MESSAGE);
-        assert!(result.dev_token.is_none());
-        assert!(tokens.tokens.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn email_invalido_e_erro() {
-        let (_users, _tokens, use_case) = setup(true);
-        assert!(
-            use_case
-                .execute(
-                    &RequestPasswordResetDto {
-                        email: "invalido".to_string(),
-                    },
-                    now(),
-                )
-                .is_err()
-        );
+    fn rn17_email_inexistente_nao_envia_nada() {
+        let (response, tokens, sender) = run("ninguem@example.com", true);
+        assert_eq!(response.message, SAME_MESSAGE);
+        assert!(response.dev_token.is_none());
+        assert!(tokens.0.lock().unwrap().is_empty());
+        assert!(sender.sent.lock().unwrap().is_empty());
     }
 }

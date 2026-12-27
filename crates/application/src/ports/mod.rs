@@ -13,3 +13,4 @@ pub use rate_limit::{RateLimitDecision, RateLimiter};
 pub use token::{
     AccessTokenClaims, RefreshTokenClaims, TokenHasher, TokenService, TokenVerifyError,
 };
+pub mod email;

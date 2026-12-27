@@ -21,6 +21,8 @@ Responda sempre em português do Brasil. Conteúdo de lição, mensagens de erro
 - **Verificar antes de adotar (ADR-025):** crate novo entra no `Cargo.toml` só no épico em que será usado, com versão confirmada (`cargo search`/`Cargo.lock`) e doc oficial daquela versão consultada antes do código. Nunca assuma assinatura de memória.
 - **Schema igual ao da referência (ADR-027):** tabelas/colunas idênticas; o banco vivo da referência deve ser importável sem transformação. Mudança de schema = decisão nova em `ADR-RS.md`.
 
+**Toda mudança de comportamento, rota ou variável atualiza a documentação na mesma branch.** Quando for introduzido um novo flag, rota, variável de ambiente ou mudança de lógica, a documentação correspondente (BACKLOG-RS.md, TASK_PROGRESS-RS.md, ADR-RS.md, README.md, PRD.md, AGENTS.md) deve ser atualizada na mesma branch antes do commit. Isso garante rastreabilidade e evita que documentação fique desatualizada em relação ao código.
+
 ## Comandos
 
 ```bash

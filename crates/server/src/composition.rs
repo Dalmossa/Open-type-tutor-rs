@@ -84,6 +84,8 @@ pub fn build_state(
             user_repository.clone(),
             token_repository.clone(),
             Arc::new(infrastructure::auth::Sha256TokenHasher),
+            std::env::var("WEB_BASE_URL").unwrap_or_else(|_| "http://localhost:3002".to_string()),
+            Arc::new(infrastructure::auth::email_sender::SmtpEmailSender::from_env()),
             is_development,
         )),
         confirm_password_reset: Arc::new(ConfirmPasswordReset::new(
