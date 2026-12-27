@@ -129,6 +129,7 @@ A UI web segue o protocolo MVC de apresentação (ADR-018) e **não contém regr
 ## Funcionalidades
 
 - **Autenticação** — registro/login com bcrypt (12 rounds), JWT de curto prazo (15m) + refresh rotativo (30d), rate limiting em `/auth/login` e `/auth/refresh`; **recuperação de senha** via `POST /auth/forgot-password` + `POST /auth/reset-password` (token de uso único, 1h TTL, dev token em dev).
+- **Recuperação de senha por e-mail** — link de uso único válido por 1h; envio SMTP com `lettre 0.11` em thread separada, até 3 tentativas (espera de 2s e 4s; erro permanente não é repetido). Variáveis: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` e `WEB_BASE_URL`, obrigatórias em produção. O `devToken` só é devolvido com `NODE_ENV=development`.
 - **Sessões de digitação** — ciclo de vida completo (iniciar, pausar, retomar, submeter, abandonar); submit **idempotente** (RN14) e com descarte de dados insuficientes (RN22).
 - **Métricas** — WPM, precisão e latência por tecla; erros finais não corrigidos `max(0, errors − corrections)` (RN21); latência de dead-keys medida do primeiro compose ao último keydown.
 - **Motor adaptativo** — WeakKeyScore, pesos neural-like, pools de reforço com arredondamento determinístico por maior resto e desempate `WEAK > CONSOLIDATING > MASTERED` (RN19).

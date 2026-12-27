@@ -47,9 +47,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let is_development = std::env::var("NODE_ENV")
-        .map(|value| value != "production")
-        .unwrap_or(true);
+    let is_development = std::env::var("NODE_ENV").is_ok_and(|value| value == "development");
     let n_gram_repository = Arc::new(infrastructure::ngrams::InMemoryNGramRepository::new());
     let state = server::composition::build_state(
         shared,
