@@ -67,12 +67,15 @@ npm start                   # roda a partir de dist/
 | `JWT_SECRET`   | `dev-secret-…` (fallback) | Segredo JWT. **Obrigatório configurar em produção** |
 | `CORS_ORIGINS` | —                         | Origens permitidas (separadas por vírgula)          |
 | `NODE_ENV`     | —                         | Ambiente (development/production/test)              |
+| `TRUSTED_PROXY_IP` | —                     | IP do proxy confiável para confiar em `X-Forwarded-For` (opcional) |
 
 ### Web
 
 | Variável      | Padrão                  | Descrição                                     |
 | ------------- | ----------------------- | --------------------------------------------- |
 | `BACKEND_URL` | `http://localhost:3000` | Endereço da API REST (ver `web/.env.example`) |
+
+> **Produção:** use um proxy reverso que sobrescreva `X-Forwarded-For`, envie `/api/*` direto à API e não exponha a API à internet. Defina `TRUSTED_PROXY_IP` somente na API.
 
 ## Scripts
 

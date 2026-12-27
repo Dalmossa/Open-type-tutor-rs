@@ -896,6 +896,8 @@ Requisitos não funcionais especificam restrições sobre serviços/funções e 
 - **RNF09 (Idioma — externo/regulatório)** — produto, mensagens de erro e conteúdos em pt-BR (Seção 1.1, ADR-011); catálogo de erros único (§28.5). _Verificável:_ revisão de conteúdo; mapa de erro pt-BR do Zod (TASK-070).
 - **RNF10 (Escopo externo pendente — OAuth, recuperação de senha)** — reconhecidos como necessários para produção, mantidos fora de escopo nesta versão com gatilhos objetivos (ADR-013). _Verificável (gatilho):_ N/A até serem implementados.
 
+- **RN41 (Rate limit por IP na recuperação de senha — proposta)** — políticas `FORGOT_POLICY` (5/15min) e `RESET_POLICY` (10/15min) aplicadas nas rotas `/auth/forgot-password` e `/auth/reset-password` com chave derivada do IP do cliente; `resolve_ip()` considera `TRUSTED_PROXY_IP` e `X-Forwarded-For`; quando `TRUSTED_PROXY_IP` bate com o IP da conexão, usa o último IP da string `X-Forwarded-For` (cliente real); se não bate, usa IP direto. Isola limites por cliente verdadeiro quando há proxy, permitindo múltiplos clientes atrás do mesmo proxy terem buckets separados. Resposta 429 diferenciada. _Status: proposta — dependente de validação do proxy reverso._
+
 ### 28.4 Conflitos Conhecidos entre Requisitos Não Funcionais
 
 Requisitos não funcionais frequentemente entram em conflito (Sommerville §6.1.2). Conflitos identificados e sua resolução:

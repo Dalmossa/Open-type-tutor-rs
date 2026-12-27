@@ -112,3 +112,13 @@ Numeração continuada: `docs/ADR.md` contém ADR-001…ADR-024 da implementaç�
 - Desvio: a referência não limita essas rotas (ADR-028).
 - Pendência: validar a chave do limite atrás do proxy do Next.js.
 - Estratégia de IP: web (Open-type-tutor-py/web) deve enviar header `X-Forwarded-For` contendo o IP do cliente como último valor recebido do proxy reverso. O backend resolve usando `resolve_ip()`: se `TRUSTED_PROXY_IP` bate com o IP da conexão, usa o último IP da string `X-Forwarded-For` (último da cadeia de proxies = cliente real); se não bate, usa IP direto da conexão. Isso isola limites por cliente verdadeiro quando há proxy, e permite que múltiplos clientes atrás do mesmo proxy tenham buckets separados.
+
+## ADR-WEB-001: manter o frontend em Next.js
+- Status: aceita
+- Contexto: a API foi reescrita em Rust; a web consome o mesmo contrato REST.
+- Decisão: manter Next.js. Não reescrever a interface agora.
+- Motivos: a interface já existe; reescrever custa tempo e traz risco em
+  teclado, acentos, gráficos e acessibilidade.
+- Custo aceito: tipos duplicados entre Rust e TypeScript.
+- Revisar se: compartilhar os motores de métricas no navegador virar
+  requisito, ou se aprender frontend em Rust virar objetivo do projeto.
