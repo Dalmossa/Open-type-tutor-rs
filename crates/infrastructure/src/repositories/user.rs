@@ -76,6 +76,28 @@ impl SqliteUserRepository {
     pub fn new(conn: SharedConnection) -> Self {
         Self { conn }
     }
+
+    /// Consulta sobre uma conexão/transação já adquirida (`D1`).
+    pub(crate) fn find_by_id_on(
+        conn: &Connection,
+        id: &SessionId,
+    ) -> Result<Option<User>, RepoError> {
+        query_user(conn, "id = ?1", id.value())
+    }
+
+    /// Atualização de senha sobre uma conexão/transação já adquirida (`D1`).
+    pub(crate) fn update_password_on(
+        conn: &Connection,
+        user_id: &SessionId,
+        new_password_hash: &str,
+    ) -> Result<(), RepoError> {
+        conn.execute(
+            "UPDATE users SET passwordHash = ?1 WHERE id = ?2",
+            params![new_password_hash, user_id.value()],
+        )
+        .map_err(|e| RepoError::new(format!("users: atualizar senha ({e})")))?;
+        Ok(())
+    }
 }
 
 impl UserRepository for SqliteUserRepository {
@@ -98,7 +120,7 @@ impl UserRepository for SqliteUserRepository {
 
     fn find_by_id(&self, id: &SessionId) -> Result<Option<User>, RepoError> {
         let conn = lock_conn(&self.conn);
-        query_user(&conn, "id = ?1", id.value())
+        Self::find_by_id_on(&conn, id)
     }
 
     fn find_by_email(&self, email: &Email) -> Result<Option<User>, RepoError> {
@@ -123,12 +145,7 @@ impl UserRepository for SqliteUserRepository {
         new_password_hash: &str,
     ) -> Result<(), RepoError> {
         let conn = lock_conn(&self.conn);
-        conn.execute(
-            "UPDATE users SET passwordHash = ?1 WHERE id = ?2",
-            params![new_password_hash, user_id.value()],
-        )
-        .map_err(|e| RepoError::new(format!("users: atualizar senha ({e})")))?;
-        Ok(())
+        Self::update_password_on(&conn, user_id, new_password_hash)
     }
 }
 

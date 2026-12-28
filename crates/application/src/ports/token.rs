@@ -43,11 +43,12 @@ pub trait TokenService: Send + Sync {
     fn sign_refresh_token(&self, user_id: &str) -> Result<String, PortError>;
     fn verify_access_token(&self, token: &str) -> Result<AccessTokenClaims, TokenVerifyError>;
     fn verify_refresh_token(&self, token: &str) -> Result<RefreshTokenClaims, TokenVerifyError>;
-    fn revoke_refresh_token(&self, jti: &str);
+    fn revoke_refresh_token(&self, jti: &str) -> Result<(), PortError>;
     /// Revoga todos os refresh tokens de um usuário e devolve quantos foram.
-    /// Usado pelo reset de senha por admin: trocar a senha não expulsa ninguém
-    /// se as sessões antigas continuarem válidas por mais 30 dias.
-    fn revoke_all_refresh_tokens_for_user(&self, user_id: &str) -> usize;
+    /// Usado pelo reset de senha (admin e "esqueci a senha"): trocar a senha
+    /// não expulsa ninguém se as sessões antigas continuarem válidas por 30 dias.
+    /// Falha de persistência é erro de port — nunca revogação silenciosa.
+    fn revoke_all_refresh_tokens_for_user(&self, user_id: &str) -> Result<usize, PortError>;
 }
 
 /// Hash determinístico de token opaco (recuperação de senha) —

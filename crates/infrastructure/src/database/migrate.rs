@@ -13,7 +13,11 @@ use rusqlite::Connection;
 use crate::seeds;
 
 /// Schema final consolidado das 17 migrações da referência (idempotente).
+/// Permanece idêntico ao dump da referência (ADR-027); a extensão de refresh
+/// tokens vive em `0002_refresh_tokens.sql` (ADR-034) para não quebrar a
+/// paridade nem a importação do banco vivo.
 const SCHEMA_SQL: &str = include_str!("../../migrations/0001_schema.sql");
+const REFRESH_TOKENS_SQL: &str = include_str!("../../migrations/0002_refresh_tokens.sql");
 
 fn repo_err(context: &str, error: rusqlite::Error) -> RepoError {
     RepoError::new(format!("{context}: {error}"))
@@ -37,10 +41,13 @@ pub fn open(db_path: &Path) -> Result<Connection, RepoError> {
     Ok(conn)
 }
 
-/// Aplica o schema (idempotente — `IF NOT EXISTS` em tudo).
+/// Aplica o schema (idempotente — `IF NOT EXISTS` em tudo): primeiro o
+/// schema de paridade com a referência, depois a extensão de refresh tokens.
 pub fn migrate(conn: &Connection) -> Result<(), RepoError> {
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|e| repo_err("aplicar schema", e))?;
+    conn.execute_batch(REFRESH_TOKENS_SQL)
+        .map_err(|e| repo_err("aplicar migração de refresh_tokens", e))?;
     Ok(())
 }
 
@@ -162,6 +169,7 @@ mod tests {
             "key_mastery_transition",
             "admin_settings",
             "password_reset_tokens",
+            "refresh_tokens",
         ] {
             let count: i64 = conn
                 .query_row(
@@ -232,9 +240,9 @@ mod tests {
                 .collect::<std::collections::BTreeMap<_, _>>()
         };
 
-        let path = temp_db_path("parity");
-        let conn = open(&path).expect("banco novo");
-        let new_schema: std::collections::BTreeMap<String, String> = {
+        let base = Connection::open_in_memory().expect("banco base em memória");
+        base.execute_batch(SCHEMA_SQL).expect("0001_schema.sql");
+        let read_schema = |conn: &Connection| -> std::collections::BTreeMap<String, String> {
             let mut stmt = conn
                 .prepare(
                     "SELECT name, sql FROM sqlite_master
@@ -246,33 +254,99 @@ mod tests {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })
                 .unwrap();
-            rows.map(|r| r.unwrap())
-                .collect::<std::collections::BTreeMap<_, _>>()
+            rows.map(|r| r.unwrap()).collect()
         };
+        let base_schema = read_schema(&base);
 
-        // Mesmo conjunto de objetos (tabelas + índices) e mesmo DDL após
-        // normalização (whitespace e o `IF NOT EXISTS` idempotente deste
-        // repositório — a referência não usa).
+        // ADR-027 intacto: 0001_schema.sql sozinho é idêntico à referência.
         assert_eq!(
-            ref_schema.keys().collect::<Vec<_>>(),
-            new_schema.keys().collect::<Vec<_>>(),
-            "conjunto de tabelas/índices difere da referência"
+            base_schema.len(),
+            ref_schema.len(),
+            "0001_schema.sql divergiu da referência"
         );
         for (name, ref_ddl) in &ref_schema {
-            let new_ddl = new_schema
-                .get(name)
-                .unwrap_or_else(|| panic!("{name} ausente"));
             assert_eq!(
                 normalize_ddl(ref_ddl),
-                normalize_ddl(new_ddl),
+                normalize_ddl(
+                    base_schema
+                        .get(name)
+                        .unwrap_or_else(|| panic!("{name} ausente"))
+                ),
                 "DDL de {name} difere da referência"
             );
         }
 
+        // ADR-034: a única extensão permitida sobre 0001 são os 3 objetos de
+        // `0002_refresh_tokens.sql`; nenhum objeto da referência é alterado.
+        let path = temp_db_path("parity");
+        let conn = open(&path).expect("banco novo");
+        let new_schema = read_schema(&conn);
+        let extras: std::collections::BTreeSet<&str> = new_schema
+            .keys()
+            .filter(|name| !base_schema.contains_key(*name))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            extras,
+            [
+                "IDX_refresh_tokens_revoked",
+                "IDX_refresh_tokens_userId",
+                "refresh_tokens",
+            ]
+            .into_iter()
+            .collect()
+        );
+        for (name, base_ddl) in &base_schema {
+            assert_eq!(
+                normalize_ddl(base_ddl),
+                normalize_ddl(
+                    new_schema
+                        .get(name)
+                        .unwrap_or_else(|| panic!("{name} ausente"))
+                ),
+                "DDL de {name} foi alterado pela migração 0002"
+            );
+        }
+
         drop(conn);
+        drop(base);
         drop(ref_conn);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
         let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn rn16_migracao_0002_preserva_usuarios_existentes() {
+        // Importação D1 + ADR-034: um banco criado só com 0001 (como o banco
+        // vivo da referência) recebe a tabela nova sem perder nenhum dado.
+        let conn = Connection::open_in_memory().expect("banco em memória");
+        conn.execute_batch(SCHEMA_SQL).expect("0001_schema.sql");
+        conn.execute(
+            "INSERT INTO users (id, name, email, passwordHash, role, createdAt)
+             VALUES ('u1', 'Ana', 'ana@exemplo.com', 'hash-bcrypt', 'user', '2026-12-27T12:00:00.000Z')",
+            [],
+        )
+        .expect("usuário existente");
+
+        migrate(&conn).expect("migrar banco existente");
+        migrate(&conn).expect("re-migrar é idempotente");
+
+        let (name, email): (String, String) = conn
+            .query_row("SELECT name, email FROM users WHERE id = 'u1'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .expect("usuário preservado");
+        assert_eq!(name, "Ana");
+        assert_eq!(email, "ana@exemplo.com");
+
+        let table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'refresh_tokens'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(table, 1);
     }
 }

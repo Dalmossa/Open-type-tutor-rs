@@ -198,9 +198,14 @@ mod tests {
         ) -> Result<application::ports::RefreshTokenClaims, TokenVerifyError> {
             Err(TokenVerifyError::Invalid)
         }
-        fn revoke_refresh_token(&self, _jti: &str) {}
-        fn revoke_all_refresh_tokens_for_user(&self, _user_id: &str) -> usize {
-            0
+        fn revoke_refresh_token(&self, _jti: &str) -> Result<(), application::error::PortError> {
+            Ok(())
+        }
+        fn revoke_all_refresh_tokens_for_user(
+            &self,
+            _user_id: &str,
+        ) -> Result<usize, application::error::PortError> {
+            Ok(0)
         }
     }
 

@@ -28,6 +28,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use application::ports::{TokenService, TransactionalTokenService};
 use domain::entities::{Lesson, LessonDifficulty, LessonProps, LessonType};
 use domain::repositories::LessonRepository;
 use domain::value_objects::{Layout, SessionId};
@@ -35,10 +36,11 @@ use infrastructure::auth::JwtTokenService;
 use infrastructure::ngrams::InMemoryNGramRepository;
 use infrastructure::repositories::lesson::SqliteLessonRepository;
 use infrastructure::repositories::new_shared_connection;
+use infrastructure::repositories::refresh_token::SqliteRefreshTokenRepository;
 use server::composition::build_state;
 use server::create_app;
 
-const TEST_SECRET: &str = "test-secret-opentype-tutor";
+const TEST_SECRET: &str = "test-secret-opentype-tutor-32bytes!!";
 /// Mesma lição fixture do `fullFlow.test.ts` da referência.
 const LESSON_ID: &str = "1f0a1f2b-cbd0-4c8a-9f45-3d3b1c2f4e5a";
 const KEYS: [&str; 6] = ["a", "s", "d", "f", "g", "h"];
@@ -114,10 +116,16 @@ impl Ctx {
             infrastructure::database::seed(&conn).expect("seeds");
         }
         let shared = new_shared_connection(conn);
-        let token_service = Arc::new(JwtTokenService::new(TEST_SECRET).expect("segredo de teste"));
+        let refresh_repo = Arc::new(SqliteRefreshTokenRepository::new(shared.clone()));
+        let token_service =
+            Arc::new(JwtTokenService::new(TEST_SECRET, refresh_repo).expect("segredo de teste"));
+        let token_service_as_dyn: Arc<dyn TokenService> = token_service.clone();
+        let transactional_token_service_as_dyn: Arc<dyn TransactionalTokenService> =
+            token_service.clone();
         let state = build_state(
             shared.clone(),
-            token_service.clone(),
+            token_service_as_dyn,
+            transactional_token_service_as_dyn,
             true,
             shared_n_gram_repository(),
         );

@@ -45,6 +45,7 @@ chrono = "0.4.46"
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1.5"
+
 # Conexão `:memory:` dos testes de contrato (mesma versão do resto do
 # workspace; `migrate`/`seed`/`new_shared_connection` são públicos no
 # infrastructure — o `test_support` interno é `pub(crate)`).

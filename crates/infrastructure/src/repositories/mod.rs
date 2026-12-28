@@ -26,6 +26,7 @@ pub mod password_reset_token;
 pub mod practice_pacing;
 pub mod progress;
 pub mod progress_card;
+pub mod refresh_token;
 pub mod typing_session;
 pub mod user;
 pub mod user_profile;

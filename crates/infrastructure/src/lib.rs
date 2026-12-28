@@ -13,3 +13,4 @@ pub mod logger;
 pub mod ngrams;
 pub mod repositories;
 pub mod seeds;
+pub mod transaction;

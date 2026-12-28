@@ -10,6 +10,7 @@ pub mod password_reset_token;
 pub mod practice_pacing_state;
 pub mod progress;
 pub mod progress_card;
+pub mod refresh_token;
 pub mod session_metrics;
 pub mod typing_session;
 pub mod user;
@@ -37,6 +38,7 @@ pub use practice_pacing_state::{
 };
 pub use progress::{Progress, ProgressDto, ProgressProps};
 pub use progress_card::{ProgressCard, ProgressCardDto, ProgressCardProps};
+pub use refresh_token::RefreshToken;
 pub use session_metrics::{SessionMetrics, SessionMetricsDto, SessionMetricsProps};
 pub use typing_session::{
     CreateTypingSessionProps, SessionState, TypingSession, TypingSessionProps,
