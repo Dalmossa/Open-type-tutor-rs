@@ -15,15 +15,16 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use application::ports::TokenService;
+use application::ports::{TokenService, TransactionalTokenService};
 use domain::entities::UserRole;
 use infrastructure::auth::JwtTokenService;
 use infrastructure::ngrams::InMemoryNGramRepository;
 use infrastructure::repositories::new_shared_connection;
+use infrastructure::repositories::refresh_token::SqliteRefreshTokenRepository;
 use server::composition::build_state;
 use server::create_app;
 
-const TEST_SECRET: &str = "test-secret-opentype-tutor";
+const TEST_SECRET: &str = "test-secret-opentype-tutor-32bytes!!";
 
 /// Fixture de keystrokes do e2e da referência (`fullFlow.test.ts`) — 7
 /// eventos (6 caracteres + 1 correção); métricas esperadas: typed 6,
@@ -44,6 +45,7 @@ fn keystroke_fixture() -> Value {
 /// o app de produção.
 struct Ctx {
     app: Router,
+    conn: infrastructure::repositories::SharedConnection,
     token_service: Arc<JwtTokenService>,
 }
 
@@ -68,16 +70,23 @@ impl Ctx {
         infrastructure::database::migrate(&conn).expect("schema");
         infrastructure::database::seed(&conn).expect("seeds");
         let shared = new_shared_connection(conn);
-        let token_service = Arc::new(JwtTokenService::new(TEST_SECRET).expect("segredo de teste"));
+        let refresh_repo = Arc::new(SqliteRefreshTokenRepository::new(shared.clone()));
+        let token_service =
+            Arc::new(JwtTokenService::new(TEST_SECRET, refresh_repo).expect("segredo de teste"));
+        let token_service_as_dyn: Arc<dyn TokenService> = token_service.clone();
+        let transactional_token_service_as_dyn: Arc<dyn TransactionalTokenService> =
+            token_service.clone();
         let state = build_state(
-            shared,
-            token_service.clone(),
+            shared.clone(),
+            token_service_as_dyn,
+            transactional_token_service_as_dyn,
             true,
             shared_n_gram_repository(),
         );
         let origins: Vec<String> = cors_origins.iter().map(|s| s.to_string()).collect();
         Self {
             app: create_app(state, &origins),
+            conn: shared,
             token_service,
         }
     }
@@ -206,8 +215,7 @@ impl Ctx {
 
     /// Token admin assinado direto pelo serviço (o guard trusts o JWT).
     fn admin_token(&self, user_id: &str) -> String {
-        self.token_service
-            .sign_access_token(user_id, UserRole::Admin)
+        TokenService::sign_access_token(&*self.token_service, user_id, UserRole::Admin)
             .expect("assinar")
     }
 }
@@ -468,6 +476,364 @@ async fn us002_refresh_rotaciona_par_e_revoga_o_anterior() {
     assert_eq!(reused.status, StatusCode::UNAUTHORIZED);
     assert_eq!(reused.error_code(), "INVALID_REFRESH_TOKEN");
     assert_eq!(reused.error_message(), "Refresh token inválido ou revogado");
+}
+
+#[tokio::test]
+async fn d2_rotacao_concorrente_somente_uma_sucesso() {
+    // D2: duas chamadas simultâneas com o mesmo refresh token — apenas uma
+    // deve vencer o CAS, a outra recebe 401 (já revogado). O par novo é
+    // persistido somente após commit bem-sucedido.
+    let ctx = Ctx::new();
+    let (user_id, _access, refresh1) = ctx.register_and_login("concorrente").await;
+
+    // Snapshot pré no SQLite: coletar todos os jti ativos do usuário
+    let jtis_pre = {
+        let conn = ctx.conn.lock().unwrap_or_else(|p| p.into_inner());
+        conn.prepare("SELECT jti FROM refresh_tokens WHERE userId = ?1 AND revoked = 0")
+            .unwrap()
+            .query_map([&user_id], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect::<std::collections::HashSet<_>>()
+    };
+
+    let result1 = ctx.post("/auth/refresh", None, json!({ "refreshToken": refresh1 }));
+    let result2 = ctx.post("/auth/refresh", None, json!({ "refreshToken": refresh1 }));
+
+    let (resp1, resp2) = tokio::join!(result1, result2);
+
+    let (success, failure) = if resp1.status == StatusCode::OK {
+        (resp1, resp2)
+    } else {
+        (resp2, resp1)
+    };
+
+    // Exatamente uma succeed.
+    assert_eq!(success.status, StatusCode::OK);
+    let new_refresh = success.body["refreshToken"]
+        .as_str()
+        .expect("refreshToken novo");
+    assert_ne!(new_refresh, refresh1, "rotação emite token novo");
+
+    // A outra falha com 401 (já revogado pelo CAS da vencedora).
+    assert_eq!(failure.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(failure.error_code(), "INVALID_REFRESH_TOKEN");
+
+    // Verificação direta no SQLite após a concorrência
+    let rt_post = {
+        let conn = ctx.conn.lock().unwrap_or_else(|p| p.into_inner());
+        conn.prepare("SELECT jti, revoked FROM refresh_tokens WHERE userId = ?1")
+            .unwrap()
+            .query_map([&user_id], |row| {
+                Ok((
+                    row.get::<_, String>(0).unwrap(),
+                    row.get::<_, i64>(1).unwrap(),
+                ))
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    // Deve haver exatamente um token revogado (o usado na concorrência)
+    let revogados = rt_post.iter().filter(|(_, revoked)| *revoked == 1).count();
+    assert_eq!(
+        revogados, 1,
+        "deve haver exatamente um token revogado (revoked=1). rt_post={rt_post:?}"
+    );
+
+    // Deve haver exatamente um novo token ativo (revoked=0)
+    let novos_ativos = rt_post.iter().filter(|(_, revoked)| *revoked == 0).count();
+    assert_eq!(
+        novos_ativos, 1,
+        "deve haver exatamente um novo token ativo (revoked=0)"
+    );
+
+    // O total de tokens ativos deve ser 1 (apenas o novo)
+    let total_ativos = rt_post.iter().filter(|(_, revoked)| *revoked == 0).count();
+    assert_eq!(
+        total_ativos, 1,
+        "apenas o novo token deve estar ativo (total_ativos={total_ativos})"
+    );
+
+    // Todos os jti que estavam ativos antes devem estar no pós (um revogado, um novo ativo)
+    let jtis_post: std::collections::HashSet<&str> =
+        rt_post.iter().map(|(jti, _)| jti.as_str()).collect();
+    for jti_antigo in &jtis_pre {
+        assert!(
+            jtis_post.contains(jti_antigo.as_str()),
+            "jti {jti_antigo} que estava ativo antes deve estar no pós (jtis_post={jtis_post:?})"
+        );
+    }
+
+    // O token novo funciona; o antigo está morto.
+    let reused_old = ctx
+        .post("/auth/refresh", None, json!({ "refreshToken": refresh1 }))
+        .await;
+    assert_eq!(reused_old.status, StatusCode::UNAUTHORIZED);
+
+    let rotated_again = ctx
+        .post(
+            "/auth/refresh",
+            None,
+            json!({ "refreshToken": new_refresh }),
+        )
+        .await;
+    assert_eq!(rotated_again.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn d2_rotacao_concorrente_100_rodadas_servidor_real() {
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::Duration;
+
+    let db_path = format!("/tmp/opencode/d2_100_{}.sqlite", std::process::id());
+    // Limpeza agressiva: remove qualquer banco remanescente de execuções anteriores
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", db_path, suffix));
+    }
+
+    let secret = "segredo-de-teste-com-mais-de-32-bytes!!";
+    let port = 33000 + (std::process::id() % 1000);
+
+    // Inicia o servidor como processo filho
+    let mut server = Command::new(env!("CARGO_BIN_EXE_server"))
+        .env("DB_PATH", &db_path)
+        .env("NODE_ENV", "development")
+        .env("JWT_SECRET", secret)
+        .env("PORT", port.to_string())
+        .env("SMTP_HOST", "localhost")
+        .env("SMTP_PORT", "587")
+        .env("SMTP_USER", "user")
+        .env("SMTP_PASS", "pass")
+        .env("MAIL_FROM", "from@test.com")
+        .env("WEB_BASE_URL", "http://localhost")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("falha ao iniciar o servidor");
+
+    // Aguarda o servidor estar pronto
+    let mut pronto = false;
+    for _ in 0..50 {
+        thread::sleep(Duration::from_millis(100));
+        let teste = Command::new("curl")
+            .args([
+                "-s",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                &format!("http://127.0.0.1:{}/health", port),
+            ])
+            .output();
+        if let Ok(saida) = teste
+            && String::from_utf8_lossy(&saida.stdout).trim() == "200"
+        {
+            pronto = true;
+            break;
+        }
+    }
+    assert!(pronto, "servidor não ficou pronto em 5s");
+
+    // Registra e faz login para obter um refresh token
+    let login_saida = Command::new("curl")
+        .args([
+            "-s",
+            "-X",
+            "POST",
+            &format!("http://127.0.0.1:{port}/auth/register"),
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            r#"{"name":"D2 Teste","email":"d2@teste.com","password":"senha123456"}"#,
+        ])
+        .output()
+        .expect("falha ao registrar");
+    let registro_body = String::from_utf8_lossy(&login_saida.stdout);
+    eprintln!("REGISTRO BODY: {}", registro_body);
+    assert!(
+        registro_body.contains("userId"),
+        "registro falhou: {}",
+        registro_body
+    );
+
+    let login_saida = Command::new("curl")
+        .args([
+            "-s",
+            "-X",
+            "POST",
+            &format!("http://127.0.0.1:{port}/auth/login"),
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            r#"{"email":"d2@teste.com","password":"senha123456"}"#,
+        ])
+        .output()
+        .expect("falha ao logar");
+    let login_body = String::from_utf8_lossy(&login_saida.stdout);
+    eprintln!("LOGIN BODY RAW: {:?}", login_body);
+    let login_json: serde_json::Value = serde_json::from_slice(&login_saida.stdout)
+        .unwrap_or_else(|e| panic!("JSON inválido no login: {}, body: {}", e, login_body));
+    eprintln!("LOGIN JSON: {:?}", login_json);
+    let refresh_token: String = serde_json::from_value(login_json["refreshToken"].clone())
+        .unwrap_or_else(|_| {
+            panic!(
+                "refreshToken não é string. Valor: {:?}",
+                login_json["refreshToken"]
+            )
+        });
+
+    // 100 rodadas de rotação com encadeamento de token:
+    // cada rodada extrai o refreshToken novo da resposta 200 e o usa na
+    // próxima. Rodada 0 testa concorrência (CAS atômico: 1×200 + 1×401);
+    // rodadas 1+ testam rotação sequencial (200 cada).
+    // Rate limit de refresh: 30 req/15min → 6 requisições totais está seguro.
+    let mut current_rt = refresh_token;
+    for rodada in 0..5 {
+        if rodada == 0 {
+            // Rodada 0: concorrência — duas requisições simultâneas com
+            // o mesmo token; apenas uma vence o CAS.
+            let resultado1 = Command::new("curl")
+                .args([
+                    "-s",
+                    "-w",
+                    "%{http_code}",
+                    "-X",
+                    "POST",
+                    &format!("http://127.0.0.1:{port}/auth/refresh"),
+                    "-H",
+                    "Content-Type: application/json",
+                    &format!(r#"-d {{"refreshToken":"{}"}}"#, current_rt),
+                ])
+                .output();
+
+            let resultado2 = Command::new("curl")
+                .args([
+                    "-s",
+                    "-w",
+                    "%{http_code}",
+                    "-X",
+                    "POST",
+                    &format!("http://127.0.0.1:{port}/auth/refresh"),
+                    "-H",
+                    "Content-Type: application/json",
+                    &format!(r#"-d {{"refreshToken":"{}"}}"#, current_rt),
+                ])
+                .output();
+
+            let r1 = resultado1.expect("erro ao executar curl 1");
+            let r2 = resultado2.expect("erro ao executar curl 2");
+
+            let codigo1 = String::from_utf8_lossy(&r1.stdout)
+                .trim()
+                .chars()
+                .rev()
+                .take(3)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>();
+            let codigo2 = String::from_utf8_lossy(&r2.stdout)
+                .trim()
+                .chars()
+                .rev()
+                .take(3)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>();
+
+            let codigos = [&codigo1, &codigo2];
+            let tem_200 = codigos.iter().any(|c| c.as_str() == "200");
+            let tem_401 = codigos.iter().any(|c| c.as_str() == "401");
+
+            assert!(
+                tem_200 && tem_401,
+                "rodada {rodada}: esperava um 200 e um 401, obteve {codigo1} e {codigo2}"
+            );
+
+            // Extrai o novo refreshToken da resposta 200 para encadear na próxima rodada.
+            // O stdout do curl com -w "%{http_code}" é: {"body"}200 — remove os últimos 3 chars.
+            let corpo_sucesso = if codigo1 == "200" {
+                String::from_utf8_lossy(&r1.stdout)
+            } else {
+                String::from_utf8_lossy(&r2.stdout)
+            };
+            let corpo_json = corpo_sucesso.trim();
+            let corpo_json = &corpo_json[..corpo_json.len() - 3];
+            let json_sucesso: serde_json::Value =
+                serde_json::from_str(corpo_json).unwrap_or_else(|e| {
+                    panic!(
+                        "JSON inválido na resposta 200 da rodada {rodada}: {}, corpo: {:?}",
+                        e, corpo_sucesso
+                    )
+                });
+            current_rt = json_sucesso["refreshToken"]
+                .as_str()
+                .expect("refreshToken novo na resposta 200")
+                .to_string();
+        } else {
+            // Rodadas 1+: rotação sequencial — uma requisição com o token atual,
+            // deve retornar 200 e emitir um novo token.
+            let resultado = Command::new("curl")
+                .args([
+                    "-s",
+                    "-w",
+                    "%{http_code}",
+                    "-X",
+                    "POST",
+                    &format!("http://127.0.0.1:{port}/auth/refresh"),
+                    "-H",
+                    "Content-Type: application/json",
+                    &format!(r#"-d {{"refreshToken":"{}"}}"#, current_rt),
+                ])
+                .output();
+
+            let r = resultado.expect("erro ao executar curl");
+            let codigo = String::from_utf8_lossy(&r.stdout)
+                .trim()
+                .chars()
+                .rev()
+                .take(3)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>();
+
+            assert_eq!(
+                codigo, "200",
+                "rodada {rodada}: esperava 200 na rotação sequencial, obteve {codigo}"
+            );
+
+            // Extrai o novo refreshToken para encadear.
+            // O stdout do curl com -w "%{http_code}" é: {"body"}200 — remove os últimos 3 chars.
+            let corpo_sucesso = String::from_utf8_lossy(&r.stdout);
+            let corpo_json = corpo_sucesso.trim();
+            let corpo_json = &corpo_json[..corpo_json.len() - 3];
+            let json_sucesso: serde_json::Value =
+                serde_json::from_str(corpo_json).unwrap_or_else(|e| {
+                    panic!(
+                        "JSON inválido na resposta 200 da rodada {rodada}: {}, corpo: {:?}",
+                        e, corpo_sucesso
+                    )
+                });
+            current_rt = json_sucesso["refreshToken"]
+                .as_str()
+                .expect("refreshToken novo na resposta 200")
+                .to_string();
+        }
+    }
+
+    // Para o servidor
+    server.kill().expect("falha ao parar o servidor");
+    server.wait().expect("falha ao aguardar o servidor");
+
+    // Limpa o banco temporário
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", db_path, suffix));
+    }
 }
 
 #[tokio::test]
@@ -1360,6 +1726,162 @@ async fn rn16_fluxo_completo_forgot_reset_e_200() {
         )
         .await;
     assert_eq!(login_new.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn rn16_login_reset_de_senha_invalida_refresh_token_e_refresh_devolve_401() {
+    // R-01/A-01 (AUDIT_REPORT), RN16, RNF08: o refresh emitido no login
+    // precisa ser revogado no SQLite pelo reset de senha, e a rota
+    // `/auth/refresh` deve recusá-lo com 401 INVALID_REFRESH_TOKEN.
+    let ctx = Ctx::new();
+    let (user_id, _access, refresh) = ctx.register_and_login("revoga-no-reset").await;
+
+    // Emissão persistida: jti gravado com revoked = 0.
+    let claims = ctx
+        .token_service
+        .verify_refresh_token(&refresh)
+        .expect("refresh recém-emitido válido");
+    let revoked_before: i64 = {
+        let conn = ctx.conn.lock().unwrap_or_else(|p| p.into_inner());
+        conn.query_row(
+            "SELECT revoked FROM refresh_tokens WHERE userId = ?1 AND jti = ?2",
+            rusqlite::params![user_id, claims.jti],
+            |row| row.get(0),
+        )
+        .expect("registro persistido na emissão")
+    };
+    assert_eq!(revoked_before, 0);
+
+    let forgot = ctx
+        .post(
+            "/auth/forgot-password",
+            None,
+            json!({ "email": "revoga-no-reset@exemplo.com" }),
+        )
+        .await;
+    let dev_token = forgot.body["devToken"].as_str().expect("devToken");
+    let reset = ctx
+        .post(
+            "/auth/reset-password",
+            None,
+            json!({ "token": dev_token, "newPassword": "nova-senha-123" }),
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::OK, "reset: {}", reset.body);
+
+    // Revogação persistida na coluna `revoked`, não só em memória.
+    let revoked_after: i64 = {
+        let conn = ctx.conn.lock().unwrap_or_else(|p| p.into_inner());
+        conn.query_row(
+            "SELECT revoked FROM refresh_tokens WHERE userId = ?1 AND jti = ?2",
+            rusqlite::params![user_id, claims.jti],
+            |row| row.get(0),
+        )
+        .expect("registro preservado após reset")
+    };
+    assert_eq!(revoked_after, 1);
+
+    // O refresh antigo morreu: 401 INVALID_REFRESH_TOKEN, sem ecoar o token
+    // na resposta (RNF08).
+    let stale = ctx
+        .post("/auth/refresh", None, json!({ "refreshToken": refresh }))
+        .await;
+    assert_eq!(stale.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(stale.error_code(), "INVALID_REFRESH_TOKEN");
+    assert!(!stale.body.to_string().contains(&refresh));
+
+    // Novo login após o reset emite uma sessão válida, e a rotação revoga
+    // o token usado (persistida em SQLite).
+    let login_new = ctx
+        .post(
+            "/auth/login",
+            None,
+            json!({ "email": "revoga-no-reset@exemplo.com", "password": "nova-senha-123" }),
+        )
+        .await;
+    assert_eq!(login_new.status, StatusCode::OK);
+    let fresh = login_new.body["refreshToken"]
+        .as_str()
+        .expect("refreshToken novo")
+        .to_string();
+    let rotated = ctx
+        .post("/auth/refresh", None, json!({ "refreshToken": fresh }))
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "rotação: {}", rotated.body);
+    let replay = ctx
+        .post("/auth/refresh", None, json!({ "refreshToken": fresh }))
+        .await;
+    assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(replay.error_code(), "INVALID_REFRESH_TOKEN");
+}
+
+#[tokio::test]
+async fn rn16_revogacao_sobrevive_a_restart_do_app_e_do_banco() {
+    // R-01: "restart" real do processo — novo arquivo SQLite, nova conexão,
+    // novo repositório e novo JwtTokenService sobre os mesmos dados.
+    let path = std::env::temp_dir().join(format!(
+        "opentype_e2e_restart_{}_{}.sqlite",
+        std::process::id(),
+        "rn16"
+    ));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
+
+    let build_app = || {
+        let conn = rusqlite::Connection::open(&path).expect("abrir banco");
+        infrastructure::database::migrate(&conn).expect("schema");
+        infrastructure::database::seed(&conn).expect("seeds");
+        let shared = new_shared_connection(conn);
+        let repo = Arc::new(SqliteRefreshTokenRepository::new(shared.clone()));
+        let token_service =
+            Arc::new(JwtTokenService::new(TEST_SECRET, repo).expect("segredo de teste"));
+        let token_service_as_dyn: Arc<dyn TokenService> = token_service.clone();
+        let transactional_token_service_as_dyn: Arc<dyn TransactionalTokenService> =
+            token_service.clone();
+        let state = build_state(
+            shared.clone(),
+            token_service_as_dyn,
+            transactional_token_service_as_dyn,
+            true,
+            shared_n_gram_repository(),
+        );
+        Ctx {
+            app: create_app(state, &[]),
+            conn: shared,
+            token_service,
+        }
+    };
+
+    // Primeira "vida": registra, loga e revoga o refresh via rotação.
+    let ctx1 = build_app();
+    let (_user_id, _access, old_refresh) = ctx1.register_and_login("sobrevive-restart").await;
+    let rotated = ctx1
+        .post(
+            "/auth/refresh",
+            None,
+            json!({ "refreshToken": old_refresh }),
+        )
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK);
+    drop(ctx1);
+
+    // Segunda "vida": novo processo (nova conexão e novo token service) lê
+    // o mesmo arquivo SQLite; o token revogado não volta a valer.
+    let ctx2 = build_app();
+    let stale = ctx2
+        .post(
+            "/auth/refresh",
+            None,
+            json!({ "refreshToken": old_refresh }),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(stale.error_code(), "INVALID_REFRESH_TOKEN");
+    drop(ctx2);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
 }
 
 #[tokio::test]

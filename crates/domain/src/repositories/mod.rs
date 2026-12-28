@@ -10,8 +10,8 @@
 
 use crate::entities::{
     AdminSettings, DailyMetricsAggregate, KeyMasteryTransition, KeyPerformance, Lesson, LessonType,
-    PasswordResetToken, PracticePacingState, Progress, ProgressCard, TypingSession, User,
-    UserProfile,
+    PasswordResetToken, PracticePacingState, Progress, ProgressCard, RefreshToken, TypingSession,
+    User, UserProfile,
 };
 use crate::errors::RepoError;
 use crate::value_objects::{Email, Layout, SessionId};
@@ -159,6 +159,22 @@ pub trait PasswordResetTokenRepository: Send + Sync {
     fn find_by_token_hash(&self, token_hash: &str)
     -> Result<Option<PasswordResetToken>, RepoError>;
     fn save(&self, token: &PasswordResetToken) -> Result<(), RepoError>;
+}
+
+/// `IRefreshTokenRepository` — refresh tokens persistentes com revogação
+/// (RN16, RNF08; ADR-034). Fonte da verdade: a coluna `revoked` da tabela
+/// `refresh_tokens`, que sobrevive a restarts do processo (diferentemente do
+/// cache em memória herdado da referência).
+///
+/// Interface mínima (CONSTITUTION §2, princípio I): só o que o
+/// `JwtTokenService` consome para emitir, verificar e revogar tokens.
+pub trait RefreshTokenRepository: Send + Sync {
+    fn save(&self, token: &RefreshToken) -> Result<(), RepoError>;
+    fn find_by_jti(&self, jti: &str) -> Result<Option<RefreshToken>, RepoError>;
+    fn revoke(&self, jti: &str) -> Result<(), RepoError>;
+    /// Revoga todos os tokens ativos do usuário e devolve a quantidade
+    /// efetivamente revogada.
+    fn revoke_all_for_user(&self, user_id: &str) -> Result<usize, RepoError>;
 }
 
 /// `INGramRepository` — padrões linguísticos do corpus de frases (PRD §25) para

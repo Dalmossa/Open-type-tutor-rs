@@ -30,6 +30,7 @@ use application::use_cases::{
     UpdateAdminSettings, UpdateUserLayout,
 };
 use infrastructure::auth::InMemoryRateLimiter;
+use infrastructure::transaction::SqliteTransactionManager;
 
 /// Grafo completo — um campo por caso de uso/serviço (rastreável 1:1 contra
 /// `nestTokens.ts` da referência).
@@ -38,10 +39,10 @@ pub struct AppState {
     // Auth (US-001/US-002 + recuperação RN16/RN17)
     pub register_user: Arc<RegisterUser>,
     pub login: Arc<Login>,
-    pub refresh_token: Arc<RefreshToken>,
+    pub refresh_token: Arc<RefreshToken<SqliteTransactionManager>>,
     pub request_password_reset: Arc<RequestPasswordReset>,
-    pub confirm_password_reset: Arc<ConfirmPasswordReset>,
-    pub admin_reset_user_password: Arc<AdminResetUserPassword>,
+    pub confirm_password_reset: Arc<ConfirmPasswordReset<SqliteTransactionManager>>,
+    pub admin_reset_user_password: Arc<AdminResetUserPassword<SqliteTransactionManager>>,
 
     // Usuário (RN16/RN17 posse)
     pub get_user: Arc<GetUser>,

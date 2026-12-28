@@ -8,17 +8,18 @@
 //! validator de mínimo 8 caracteres e token service opaco com revogação por
 //! `jti` e por usuário.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use domain::entities::{User, UserRole};
 use domain::errors::RepoError;
 use domain::repositories::UserRepository;
 use domain::value_objects::{Email, SessionId};
 
-use crate::error::PortError;
+use crate::error::{PortError, UseCaseError};
 use crate::ports::token::{
     AccessTokenClaims, RefreshTokenClaims, TokenHasher, TokenService, TokenVerifyError,
 };
+use crate::ports::transaction::{AuthTransactionalRepositories, TransactionManager};
 use crate::ports::{PasswordHasher, PasswordValidation, PasswordValidator};
 
 /// `InMemoryUserRepository` — repositório de usuário em memória.
@@ -208,7 +209,7 @@ impl TokenService for FakeTokenService {
         })
     }
 
-    fn revoke_refresh_token(&self, jti: &str) {
+    fn revoke_refresh_token(&self, jti: &str) -> Result<(), PortError> {
         let matching: Vec<String> = self
             .issued
             .lock()
@@ -218,9 +219,10 @@ impl TokenService for FakeTokenService {
             .map(|(token, _)| token.clone())
             .collect();
         self.revoked.lock().unwrap().extend(matching);
+        Ok(())
     }
 
-    fn revoke_all_refresh_tokens_for_user(&self, user_id: &str) -> usize {
+    fn revoke_all_refresh_tokens_for_user(&self, user_id: &str) -> Result<usize, PortError> {
         let prefix = format!("refresh:{user_id}:");
         let matching: Vec<String> = self
             .issued
@@ -232,7 +234,86 @@ impl TokenService for FakeTokenService {
             .collect();
         let count = matching.len();
         self.revoked.lock().unwrap().extend(matching);
-        count
+        Ok(count)
+    }
+}
+
+/// `TransactionManager` de teste: executa `work` sobre um conjunto de
+/// repositórios em memória sem transação real (atomicidade e rollback são
+/// verificados nos testes de integração SQLite em `server`/`infrastructure`).
+pub struct FakeTransactionManager {
+    users: Arc<FakeUserRepository>,
+}
+
+impl FakeTransactionManager {
+    pub fn new(users: Arc<FakeUserRepository>) -> Self {
+        Self { users }
+    }
+}
+
+impl TransactionManager for FakeTransactionManager {
+    fn run_in_transaction<T, F>(&self, work: F) -> Result<T, UseCaseError>
+    where
+        F: FnOnce(&AuthTransactionalRepositories) -> Result<T, UseCaseError>,
+    {
+        let users = FakeUserRepositoryTx {
+            tx: self.users.clone(),
+        };
+        let refresh_tokens = FakeRefreshTokenRepositoryTx;
+        let password_reset_tokens = FakePasswordResetTokenRepositoryTx;
+        work(&AuthTransactionalRepositories {
+            users: &users,
+            refresh_tokens: &refresh_tokens,
+            password_reset_tokens: &password_reset_tokens,
+        })
+    }
+}
+
+struct FakeUserRepositoryTx {
+    tx: Arc<FakeUserRepository>,
+}
+
+impl crate::ports::transaction::UserRepositoryTx for FakeUserRepositoryTx {
+    fn find_by_id(&self, id: &SessionId) -> Result<Option<User>, UseCaseError> {
+        UserRepository::find_by_id(self.tx.as_ref(), id).map_err(UseCaseError::Storage)
+    }
+    fn update_password(
+        &self,
+        user_id: &SessionId,
+        new_password_hash: &str,
+    ) -> Result<(), UseCaseError> {
+        UserRepository::update_password(self.tx.as_ref(), user_id, new_password_hash)
+            .map_err(UseCaseError::Storage)
+    }
+}
+
+struct FakeRefreshTokenRepositoryTx;
+
+impl crate::ports::transaction::RefreshTokenRepositoryTx for FakeRefreshTokenRepositoryTx {
+    fn save(&self, _token: &domain::entities::RefreshToken) -> Result<(), UseCaseError> {
+        Ok(())
+    }
+    fn revoke_cas(&self, _user_id: &str, _jti: &str, _now_iso: &str) -> Result<bool, UseCaseError> {
+        Ok(true)
+    }
+    fn revoke_all_for_user(&self, _user_id: &str) -> Result<usize, UseCaseError> {
+        Ok(0)
+    }
+}
+
+struct FakePasswordResetTokenRepositoryTx;
+
+impl crate::ports::transaction::PasswordResetTokenRepositoryTx
+    for FakePasswordResetTokenRepositoryTx
+{
+    fn find_by_token_hash(
+        &self,
+        _token_hash: &str,
+    ) -> Result<Option<domain::entities::PasswordResetToken>, UseCaseError> {
+        Ok(None)
+    }
+    fn save(&self, _token: &domain::entities::PasswordResetToken) -> Result<(), UseCaseError> {
+        Ok(())
     }
 }
 

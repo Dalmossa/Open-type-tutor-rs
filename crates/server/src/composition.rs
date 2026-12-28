@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use application::ports::TokenService;
+use application::ports::{TokenService, TransactionalTokenService};
 use application::use_cases::{
     AbandonTypingSession, AdminResetUserPassword, CheckErgonomicSafety, ConfirmPasswordReset,
     GetAdminSettings, GetDashboardHabits, GetDashboardMastery, GetDashboardProximity, GetLesson,
@@ -46,6 +46,7 @@ use crate::state::AppState;
 pub fn build_state(
     conn: SharedConnection,
     token_service: Arc<dyn TokenService>,
+    transactional_token_service: Arc<dyn TransactionalTokenService>,
     is_development: bool,
     n_gram_repository: Arc<InMemoryNGramRepository>,
 ) -> AppState {
@@ -64,6 +65,8 @@ pub fn build_state(
         Arc::new(SqliteKeyMasteryTransitionRepository::new(conn.clone()));
     let settings_repository = Arc::new(SqliteAdminSettingsRepository::new(conn.clone()));
     let token_repository = Arc::new(SqlitePasswordResetTokenRepository::new(conn.clone()));
+    let transaction_manager =
+        infrastructure::transaction::SqliteTransactionManager::new(conn.clone());
 
     AppState {
         register_user: Arc::new(RegisterUser::new(
@@ -78,7 +81,8 @@ pub fn build_state(
         )),
         refresh_token: Arc::new(RefreshToken::new(
             token_service.clone(),
-            user_repository.clone(),
+            transactional_token_service.clone(),
+            transaction_manager.clone(),
         )),
         request_password_reset: Arc::new(RequestPasswordReset::new(
             user_repository.clone(),
@@ -89,15 +93,13 @@ pub fn build_state(
             is_development,
         )),
         confirm_password_reset: Arc::new(ConfirmPasswordReset::new(
-            user_repository.clone(),
-            token_repository.clone(),
             Arc::new(infrastructure::auth::BcryptPasswordHasher),
             Arc::new(infrastructure::auth::Sha256TokenHasher),
+            transaction_manager.clone(),
         )),
         admin_reset_user_password: Arc::new(AdminResetUserPassword::new(
-            user_repository.clone(),
             Arc::new(infrastructure::auth::BcryptPasswordHasher),
-            token_service.clone(),
+            transaction_manager,
         )),
         get_user: Arc::new(GetUser::new(
             user_repository.clone(),

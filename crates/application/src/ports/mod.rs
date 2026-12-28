@@ -7,10 +7,15 @@
 pub mod password;
 pub mod rate_limit;
 pub mod token;
+pub mod transaction;
 
 pub use password::{PasswordHasher, PasswordValidation, PasswordValidator};
 pub use rate_limit::{RateLimitDecision, RateLimiter};
 pub use token::{
     AccessTokenClaims, RefreshTokenClaims, TokenHasher, TokenService, TokenVerifyError,
+};
+pub use transaction::{
+    AuthTransactionalRepositories, PasswordResetTokenRepositoryTx, RefreshTokenRepositoryTx,
+    TransactionManager, TransactionScope, TransactionalTokenService, UserRepositoryTx,
 };
 pub mod email;

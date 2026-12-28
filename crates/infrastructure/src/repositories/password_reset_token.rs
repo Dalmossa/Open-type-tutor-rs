@@ -15,7 +15,7 @@ use domain::entities::{PasswordResetToken, PasswordResetTokenProps};
 use domain::errors::RepoError;
 use domain::repositories::PasswordResetTokenRepository;
 use domain::value_objects::SessionId;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use super::{SharedConnection, iso_or_null, lock_conn, parse_iso_or_null};
 
@@ -43,14 +43,12 @@ impl SqlitePasswordResetTokenRepository {
     pub fn new(conn: SharedConnection) -> Self {
         Self { conn }
     }
-}
 
-impl PasswordResetTokenRepository for SqlitePasswordResetTokenRepository {
-    fn find_by_token_hash(
-        &self,
+    /// Leitura sobre uma conexão/transação já adquirida (`D1`).
+    pub(crate) fn find_by_token_hash_on(
+        conn: &Connection,
         token_hash: &str,
     ) -> Result<Option<PasswordResetToken>, RepoError> {
-        let conn = lock_conn(&self.conn);
         let mut stmt = conn
             .prepare("SELECT userId, tokenHash, expiresAt, usedAt FROM password_reset_tokens WHERE tokenHash = ?1")
             .map_err(|e| {
@@ -76,8 +74,8 @@ impl PasswordResetTokenRepository for SqlitePasswordResetTokenRepository {
         }
     }
 
-    fn save(&self, token: &PasswordResetToken) -> Result<(), RepoError> {
-        let conn = lock_conn(&self.conn);
+    /// Upsert sobre uma conexão/transação já adquirida (`D1`).
+    pub(crate) fn save_on(conn: &Connection, token: &PasswordResetToken) -> Result<(), RepoError> {
         conn.execute(
             "INSERT INTO password_reset_tokens (id, userId, tokenHash, expiresAt, usedAt, createdAt)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -102,6 +100,21 @@ impl PasswordResetTokenRepository for SqlitePasswordResetTokenRepository {
             RepoError::new(format!("password_reset_tokens: salvar ({e})"))
         })?;
         Ok(())
+    }
+}
+
+impl PasswordResetTokenRepository for SqlitePasswordResetTokenRepository {
+    fn find_by_token_hash(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<PasswordResetToken>, RepoError> {
+        let conn = lock_conn(&self.conn);
+        Self::find_by_token_hash_on(&conn, token_hash)
+    }
+
+    fn save(&self, token: &PasswordResetToken) -> Result<(), RepoError> {
+        let conn = lock_conn(&self.conn);
+        Self::save_on(&conn, token)
     }
 }
 
@@ -138,8 +151,7 @@ mod tests {
         let found = repo
             .find_by_token_hash(token.token_hash())
             .unwrap()
-            .expect("encontrado");
-
+            .expect("token salvo");
         assert!(found.user_id().equals(token.user_id()));
         assert_eq!(found.token_hash(), token.token_hash());
         assert_eq!(found.expires_at(), token.expires_at());

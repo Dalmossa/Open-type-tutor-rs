@@ -3,30 +3,37 @@
 //! TASK-034c: rotação de refresh token — verifica, **revoga o antigo** (por
 //! `jti`), emite o par novo. Token revogado/inválido ⇒ erro de token (401 na
 //! borda).
+//!
+//! D1/D2: CAS + leitura do usuário + emissão do par novo na MESMA transação.
+//! O par só é devolvido após commit bem-sucedido; qualquer erro faz rollback.
 
 use std::sync::Arc;
 
+use chrono::Utc;
 use domain::errors::DomainError;
-use domain::repositories::UserRepository;
 use domain::value_objects::SessionId;
+use domain::wire::to_iso_string;
 
 use crate::dtos::auth::{RefreshTokenDto, RefreshTokenResponse};
 use crate::error::UseCaseError;
-use crate::ports::TokenService;
+use crate::ports::{TokenService, TransactionManager, TransactionalTokenService};
 
-pub struct RefreshToken {
+pub struct RefreshToken<TM: TransactionManager> {
     token_service: Arc<dyn TokenService>,
-    user_repository: Arc<dyn UserRepository>,
+    transactional_token_service: Arc<dyn TransactionalTokenService>,
+    transaction_manager: TM,
 }
 
-impl RefreshToken {
+impl<TM: TransactionManager> RefreshToken<TM> {
     pub fn new(
         token_service: Arc<dyn TokenService>,
-        user_repository: Arc<dyn UserRepository>,
+        transactional_token_service: Arc<dyn TransactionalTokenService>,
+        transaction_manager: TM,
     ) -> Self {
         Self {
             token_service,
-            user_repository,
+            transactional_token_service,
+            transaction_manager,
         }
     }
 
@@ -35,31 +42,43 @@ impl RefreshToken {
             .token_service
             .verify_refresh_token(&dto.refresh_token)?;
 
-        // Rotação: o token usado morre aqui (revogação por jti).
-        self.token_service.revoke_refresh_token(&payload.jti);
+        // D1/D2: CAS + leitura do usuário + emissão do par novo na MESMA
+        // transação. O par só é devolvido após commit bem-sucedido; qualquer
+        // erro faz rollback (incluindo o CAS que não revogou nenhuma linha).
+        let now_iso = to_iso_string(Utc::now());
+        let user_id = payload.user_id.clone();
+        let jti = payload.jti.clone();
 
-        let user = self
-            .user_repository
-            .find_by_id(&SessionId::parse(&payload.user_id).map_err(UseCaseError::Validation)?)
-            .map_err(UseCaseError::Storage)?
-            .ok_or_else(|| {
-                UseCaseError::Domain(DomainError::UserNotFound(
-                    "Usuário não encontrado".to_string(),
-                ))
-            })?;
+        let tt_service = self.transactional_token_service.clone();
 
-        let access_token = self
-            .token_service
-            .sign_access_token(user.id().value(), user.role())
-            .map_err(UseCaseError::Port)?;
-        let new_refresh_token = self
-            .token_service
-            .sign_refresh_token(user.id().value())
-            .map_err(UseCaseError::Port)?;
+        self.transaction_manager.run_in_transaction(move |tx| {
+            let revoked = tt_service
+                .revoke_refresh_cas_in(&user_id, &jti, &now_iso, tx.refresh_tokens)
+                .map_err(UseCaseError::Port)?;
+            if !revoked {
+                return Err(UseCaseError::Token(crate::ports::TokenVerifyError::Invalid));
+            }
 
-        Ok(RefreshTokenResponse {
-            access_token,
-            refresh_token: new_refresh_token,
+            let user = tx
+                .users
+                .find_by_id(&SessionId::parse(&user_id).map_err(UseCaseError::Validation)?)?
+                .ok_or_else(|| {
+                    UseCaseError::Domain(DomainError::UserNotFound(
+                        "Usuário não encontrado".to_string(),
+                    ))
+                })?;
+
+            let access_token = tt_service
+                .sign_access_token(user.id().value(), user.role())
+                .map_err(UseCaseError::Port)?;
+            let new_refresh_token = tt_service
+                .sign_refresh_token_in(user.id().value(), tx.refresh_tokens)
+                .map_err(UseCaseError::Port)?;
+
+            Ok(RefreshTokenResponse {
+                access_token,
+                refresh_token: new_refresh_token,
+            })
         })
     }
 }
@@ -68,17 +87,52 @@ impl RefreshToken {
 mod tests {
     use super::*;
     use crate::dtos::auth::{LoginDto, RegisterUserDto};
+    use crate::ports::TransactionalTokenService;
     use crate::test_fakes::{
-        FakePasswordHasher, FakePasswordValidator, FakeTokenService, FakeUserRepository,
+        FakePasswordHasher, FakePasswordValidator, FakeTokenService, FakeTransactionManager,
+        FakeUserRepository,
     };
     use crate::use_cases::{Login, RegisterUser};
-    use chrono::{TimeZone, Utc};
+    use chrono::TimeZone;
+    use domain::entities::UserRole;
+    use std::sync::Arc;
+
+    struct FakeTransactionalTokenService(Arc<FakeTokenService>);
+
+    impl TransactionalTokenService for FakeTransactionalTokenService {
+        fn sign_access_token(
+            &self,
+            user_id: &str,
+            role: UserRole,
+        ) -> Result<String, crate::error::PortError> {
+            TokenService::sign_access_token(self.0.as_ref(), user_id, role)
+        }
+
+        fn sign_refresh_token_in(
+            &self,
+            user_id: &str,
+            _refresh_tokens: &dyn crate::ports::transaction::RefreshTokenRepositoryTx,
+        ) -> Result<String, crate::error::PortError> {
+            TokenService::sign_refresh_token(self.0.as_ref(), user_id)
+        }
+
+        fn revoke_refresh_cas_in(
+            &self,
+            _user_id: &str,
+            jti: &str,
+            _now_iso: &str,
+            _refresh_tokens: &dyn crate::ports::transaction::RefreshTokenRepositoryTx,
+        ) -> Result<bool, crate::error::PortError> {
+            TokenService::revoke_refresh_token(self.0.as_ref(), jti)?;
+            Ok(true)
+        }
+    }
 
     fn setup() -> (
         Arc<FakeUserRepository>,
         Arc<FakeTokenService>,
         Login,
-        RefreshToken,
+        RefreshToken<FakeTransactionManager>,
     ) {
         let repo = Arc::new(FakeUserRepository::default());
         let register = RegisterUser::new(
@@ -102,7 +156,11 @@ mod tests {
             Arc::new(FakePasswordHasher),
             token_service.clone(),
         );
-        let refresh = RefreshToken::new(token_service.clone(), repo.clone());
+        let refresh = RefreshToken::new(
+            token_service.clone(),
+            Arc::new(FakeTransactionalTokenService(token_service.clone())),
+            FakeTransactionManager::new(repo.clone()),
+        );
         (repo, token_service, login, refresh)
     }
 

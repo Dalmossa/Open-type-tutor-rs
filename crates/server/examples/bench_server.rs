@@ -29,7 +29,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use application::ports::PasswordHasher;
+use application::ports::{PasswordHasher, TokenService, TransactionalTokenService};
 use application::use_cases::dashboard::shift_local_date;
 use domain::value_objects::{SessionId, Timezone};
 use infrastructure::auth::{BcryptPasswordHasher, JwtTokenService};
@@ -44,7 +44,7 @@ const BENCH_EMAIL: &str = "bench@email.com";
 const BENCH_PASSWORD: &str = "senha1234";
 /// Placeholder só de bench — nunca é segredo real; o driver pode sobrescrever
 /// via `JWT_SECRET` (o server assina e verifica com o mesmo segredo).
-const BENCH_SECRET: &str = "opentype-bench-secret";
+const BENCH_SECRET: &str = "opentype-bench-secret-placeholder-32b!";
 /// As 7 letras do `buildKeystrokes` da referência.
 const LETTERS: [&str; 7] = ["a", "s", "d", "f", "j", "k", "l"];
 
@@ -74,9 +74,23 @@ async fn main() {
     // 3. App de produção (mesmo grafo do main.rs).
     let shared = new_shared_connection(connection);
     let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| BENCH_SECRET.to_string());
-    let token_service = JwtTokenService::new(&secret).expect("segredo do bench");
+    let refresh_repo = Arc::new(
+        infrastructure::repositories::refresh_token::SqliteRefreshTokenRepository::new(
+            shared.clone(),
+        ),
+    );
+    let token_service =
+        Arc::new(JwtTokenService::new(&secret, refresh_repo).expect("segredo do bench"));
+    let token_service_as_dyn: Arc<dyn TokenService> = token_service.clone();
+    let transactional_token_service_as_dyn: Arc<dyn TransactionalTokenService> = token_service;
     let n_gram_repository = Arc::new(InMemoryNGramRepository::new());
-    let state = build_state(shared, Arc::new(token_service), true, n_gram_repository);
+    let state = build_state(
+        shared,
+        token_service_as_dyn,
+        transactional_token_service_as_dyn,
+        true,
+        n_gram_repository,
+    );
     let app = create_app(state, &[]);
 
     // 4. Listen efêmero em 127.0.0.1 + anuncia a URL (o driver lê esta linha).

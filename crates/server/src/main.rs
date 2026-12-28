@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use application::ports::{TokenService, TransactionalTokenService};
 use axum::serve;
 use infrastructure::auth::JwtTokenService;
 use infrastructure::config::EnvConfig;
@@ -39,19 +40,30 @@ async fn main() -> ExitCode {
     };
     let shared = infrastructure::repositories::new_shared_connection(connection);
 
-    // 3. Grafo de dependências (composition root único).
-    let token_service = match JwtTokenService::from_env() {
+    // 3. Grafo de dependências (composition root único). O repositório de
+    //    refresh tokens é a fonte da verdade da revogação (ADR-034), e
+    //    `from_env` barra segredo ausente/curto/fallback fora de development.
+    let refresh_repository = Arc::new(
+        infrastructure::repositories::refresh_token::SqliteRefreshTokenRepository::new(
+            shared.clone(),
+        ),
+    );
+    let token_service = match JwtTokenService::from_env(refresh_repository) {
         Ok(service) => service,
         Err(error) => {
             eprintln!("[server] Falha ao iniciar: {error}");
             return ExitCode::FAILURE;
         }
     };
+    let token_service_arc = Arc::new(token_service);
+    let token_service_as_dyn: Arc<dyn TokenService> = token_service_arc.clone();
+    let transactional_token_service_as_dyn: Arc<dyn TransactionalTokenService> = token_service_arc;
     let is_development = std::env::var("NODE_ENV").is_ok_and(|value| value == "development");
     let n_gram_repository = Arc::new(infrastructure::ngrams::InMemoryNGramRepository::new());
     let state = server::composition::build_state(
         shared,
-        Arc::new(token_service),
+        token_service_as_dyn,
+        transactional_token_service_as_dyn,
         is_development,
         n_gram_repository,
     );
